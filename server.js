@@ -102,7 +102,7 @@ app.get('/', (req, res) => {
   .card .hot-badge{position:absolute;top:6px;right:6px;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:700;color:#fff;z-index:2;background:#d92b2b}
 
   #player{position:fixed;inset:0;background:#000;display:none;flex-direction:column;z-index:999}
-  #videoWrap{flex:1;background:#000;position:relative;display:flex;align-items:center;justify-content:center}
+  #videoWrap{flex:1;background:#000;position:relative;display:flex;align-items:center;justify-content:center;min-height:0}
   #video{width:100%;height:100%;background:#000;outline:none;object-fit:contain}
   #floatingBar{position:absolute;top:14px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;z-index:30;pointer-events:none;flex-wrap:wrap}
   body.is-fullscreen #floatingBar, body.is-fullscreen #tvControls, body.is-fullscreen #status { display:none !important; }
@@ -112,7 +112,7 @@ app.get('/', (req, res) => {
   #btnHomePlay{background:rgba(229,46,46,.9) !important}
   .pTitle{color:#fff;font-size:14px;font-weight:600;background:rgba(0,0,0,.65);padding:8px 14px;border-radius:10px;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
   #status{position:absolute;top:70px;left:14px;background:rgba(0,0,0,.85);padding:10px 14px;border-radius:8px;font-size:13px;display:none;max-width:85%;z-index:20}
-  #bottomPanel{background:#111;border-top:1px solid #222;max-height:34vh;overflow-y:auto}
+  #bottomPanel{background:#111;border-top:1px solid #222;max-height:34vh;overflow-y:auto;transition:max-height .3s}
   #eps{display:flex;flex-wrap:wrap;gap:8px;padding:10px 14px}
   #eps button{background:#2a2a33;color:#eee;border:2px solid transparent;padding:10px 16px;border-radius:6px;font-size:13px;cursor:pointer;font-weight:500}
   #eps button:focus{outline:none;border-color:#fff;box-shadow:0 0 0 3px rgba(229,46,46,.6);background:#3b3b46;transform:scale(1.05)}
@@ -122,6 +122,11 @@ app.get('/', (req, res) => {
   #tvControls button:focus{outline:none;border-color:#fff;background:#e52e2e;transform:scale(1.1)}
   #loadMoreBtn{grid-column:1/-1;padding:12px;border-radius:8px;border:2px solid transparent;background:#e52e2e;color:#fff;font-size:14px;font-weight:600;margin-top:10px;cursor:pointer}
   #loadMoreBtn:focus{outline:none;border-color:#fff;box-shadow:0 0 0 3px rgba(229,46,46,.5)}
+
+  /* ✅ โหมดกลับไปเลือกตอน — video ด้านบน eps ด้านล่าง */
+  body.in-ep-select #videoWrap{flex:0 0 40%; height:40vh}
+  body.in-ep-select #bottomPanel{max-height:60vh;flex:1}
+  body.in-ep-select #floatingBar{top:8px}
 
   #historyModal{position:fixed;inset:0;background:rgba(0,0,0,.9);display:none;z-index:2000;flex-direction:column;padding:14px;overflow-y:auto}
   .hist-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:10px;flex-wrap:wrap}
@@ -197,6 +202,7 @@ let currentSlug='', currentEpNum=1, currentSeriesName='', currentSeriesPoster=''
 let currentRef='', hls=null;
 let currentSearch='', currentPage=1, currentCat='all', loading=false;
 let lastFocusedCard = null;
+let episodesList = [];
 
 const grid=document.getElementById('grid'), player=document.getElementById('player'),
       video=document.getElementById('video'), epsBox=document.getElementById('eps'),
@@ -211,7 +217,6 @@ const grid=document.getElementById('grid'), player=document.getElementById('play
 function showStatus(m){ if(!m){statusBox.style.display='none';return;} statusBox.textContent=m; statusBox.style.display='block'; }
 function isTV(){ return /TV|Android TV|SmartTV|BRAVIA|Web0S/i.test(navigator.userAgent) || window.innerWidth > 1200; }
 
-// ---------------- HISTORY ----------------
 const HIST_KEY = 'reelshort_history_v1';
 function getHistory(){ try { return JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); } catch(_) { return []; } }
 function saveHistory(list){ try { localStorage.setItem(HIST_KEY, JSON.stringify(list)); } catch(_) {} }
@@ -264,7 +269,6 @@ function openHistory(){
 function closeHistory(){ historyModal.style.display = 'none'; }
 function clearHistory(){ if (confirm('ล้างประวัติการดูทั้งหมด?')){ saveHistory([]); openHistory(); } }
 
-// ---------------- Catalog ----------------
 function loadCatalog(search, append=false){
   if(loading) return;
   loading=true;
@@ -278,10 +282,7 @@ function loadCatalog(search, append=false){
     .then(data => {
       loading=false;
       if(!append) grid.innerHTML='';
-      if(data.error){
-        grid.innerHTML='<div style="padding:20px;color:#e74c3c">❌ '+data.error+'</div>';
-        return;
-      }
+      if(data.error){ grid.innerHTML='<div style="padding:20px;color:#e74c3c">❌ '+data.error+'</div>'; return; }
       if(!data.metas || !data.metas.length){
         grid.innerHTML='<div style="padding:20px;color:#888;font-size:12px">ไม่พบรายการ<br>debug: raw_len='+(data.raw_len||0)+' has_book='+(data.has_book||false)+'</div>';
         return;
@@ -306,10 +307,7 @@ function loadCatalog(search, append=false){
         grid.appendChild(btn);
       }
     })
-    .catch(e => {
-      loading=false;
-      grid.innerHTML='<div style="padding:20px;color:#e74c3c">❌ '+e.message+'</div>';
-    });
+    .catch(e => { loading=false; grid.innerHTML='<div style="padding:20px;color:#e74c3c">❌ '+e.message+'</div>'; });
 }
 
 function doSearch(){ loadCatalog(qInput.value.trim(), false); }
@@ -325,6 +323,7 @@ document.querySelectorAll('.cat-tab').forEach(btn=>{
 });
 
 function goHome(){
+  document.body.classList.remove('in-ep-select');
   try { video.pause(); } catch(_) {}
   if(hls){ hls.destroy(); hls=null; }
   video.removeAttribute('src');
@@ -338,27 +337,26 @@ function goHome(){
   }, 150);
 }
 
+// ✅ backToEpisodes: ไม่ pause — แค่ย่อ video ด้านบน + โชว์ EP ด้านล่าง
 function backToEpisodes(){
-  try { video.pause(); } catch(_) {}
-  if(hls){ hls.destroy(); hls=null; }
-  try { video.removeAttribute('src'); video.load(); } catch(_) {}
   if(document.fullscreenElement){
     document.exitFullscreen().catch(()=>{});
     document.body.classList.remove('is-fullscreen');
   }
-  video.style.display = 'none';
-  showStatus('เลือกตอนที่ต้องการเล่นด้านล่าง');
+  document.body.classList.add('in-ep-select');
+  video.style.display = '';
+  showStatus('กำลังเล่นตอนที่ ' + currentEpNum + ' อยู่ด้านบน');
   const active = epsBox.querySelector('button.active') || epsBox.querySelector('button');
-  if(active){ active.focus(); active.scrollIntoView({behavior:'smooth', block:'center'}); }
-  const bp = document.getElementById('bottomPanel');
-  if(bp) bp.scrollIntoView({behavior:'smooth', block:'end'});
+  if(active){ active.focus(); active.scrollIntoView({behavior:'smooth', block:'nearest'}); }
 }
 
 async function openSeries(slug, seriesName='', poster='', startEp=1){
+  document.body.classList.remove('in-ep-select');
   currentSlug = slug;
   currentRef = 'https://www.reelshort.com/th/episodes/' + slug;
   currentSeriesName = seriesName || slug;
   currentSeriesPoster = poster || '';
+  episodesList = [];
   epsBox.innerHTML='กำลังโหลดตอน...';
   player.style.display='flex';
   pTitle.textContent = currentSeriesName;
@@ -369,19 +367,20 @@ async function openSeries(slug, seriesName='', poster='', startEp=1){
   try{
     const res = await fetch('/api/meta/' + encodeURIComponent(slug)).then(r=>r.json());
     currentTotalEps = res.episodes ? res.episodes.length : 0;
+    episodesList = res.episodes || [];
     epsBox.innerHTML='';
-    if(!res.episodes||!res.episodes.length){
-      epsBox.innerHTML='<span style="color:#888">ไม่พบตอน (debug: '+JSON.stringify({len:res.html_len,has_ep:res.has_ep})+'）</span>';
+    if(!episodesList.length){
+      epsBox.innerHTML='<span style="color:#888">ไม่พบตอน</span>';
       return;
     }
     let targetBtn = null;
-    res.episodes.forEach((ep, i)=>{
+    episodesList.forEach((ep, i)=>{
       const b=document.createElement('button');
-      b.textContent=ep.title; b.dataset.epNum=ep.ep; b.tabIndex=0;
+      b.textContent=ep.title; b.dataset.epNum=ep.ep; b.dataset.epSlug=ep.slug || slug; b.tabIndex=0;
       b.onclick=()=>{
         document.querySelectorAll('#eps button').forEach(x=>x.classList.remove('active'));
         b.classList.add('active');
-        playEp(ep.slug || slug, ep.ep, ep.title);
+        playEp(b.dataset.epSlug, ep.ep, ep.title);
       };
       epsBox.appendChild(b);
       if (String(ep.ep) === String(startEp)) targetBtn = b;
@@ -389,11 +388,11 @@ async function openSeries(slug, seriesName='', poster='', startEp=1){
     if (targetBtn) {
       targetBtn.classList.add('active');
       targetBtn.focus();
-      playEp(res.episodes.find(e=>String(e.ep)===String(startEp)).slug || slug, startEp, targetBtn.textContent);
+      playEp(targetBtn.dataset.epSlug, startEp, targetBtn.textContent);
     } else if (epsBox.querySelector('button')) {
       const first = epsBox.querySelector('button');
       first.classList.add('active');
-      playEp(res.episodes[0].slug || slug, res.episodes[0].ep, res.episodes[0].title);
+      playEp(first.dataset.epSlug, episodesList[0].ep, episodesList[0].title);
     }
   }catch(e){ epsBox.innerHTML='<span style="color:#e74c3c">Error: '+e.message+'</span>'; }
 }
@@ -414,6 +413,14 @@ function exitFullscreen(){
 }
 
 async function playEp(epSlug, epNum, epTitle){
+  // ✅ ถ้าเป็นตอนเดิมที่กำลังเล่น → แค่กลับไปโหมดเต็มจอ ไม่โหลดใหม่
+  if (epSlug === currentSlug && currentEpNum === epNum && video.src) {
+    document.body.classList.remove('in-ep-select');
+    video.style.display = '';
+    showStatus('');
+    return;
+  }
+  document.body.classList.remove('in-ep-select');
   currentEpNum=epNum; pTitle.textContent = epTitle || ('ตอนที่ ' + epNum);
   video.style.display = '';
   showStatus('กำลังดึงลิงก์เล่น...');
@@ -464,6 +471,7 @@ document.addEventListener('keydown', (e)=>{
   if(e.key==='Escape' || e.key==='GoBack' || e.key==='Backspace' || e.keyCode===4){
     if(historyModal.style.display==='flex'){ e.preventDefault(); closeHistory(); return; }
     if(document.fullscreenElement){ e.preventDefault(); exitFullscreen(); return; }
+    if(document.body.classList.contains('in-ep-select')){ e.preventDefault(); document.body.classList.remove('in-ep-select'); return; }
     if(player.style.display==='flex'){ e.preventDefault(); backToEpisodes(); return; }
   }
   if(e.key==='MediaPlayPause'){ e.preventDefault(); if(video.paused) video.play(); else video.pause(); return; }
@@ -525,31 +533,15 @@ app.get('/api/catalog', async (req, res) => {
       const hasDub = $(el).find('span').filter((_, s) => $(s).text().trim() === 'พากย์').length > 0;
       const hasHot = $(el).find('span').filter((_, s) => $(s).text().trim() === 'เทรนด์').length > 0;
 
-      metas.push({
-        slug,
-        name: title,
-        poster: img,
-        lang: hasDub ? 'dub' : '',
-        hot: hasHot ? '🔥' : ''
-      });
+      metas.push({ slug, name: title, poster: img, lang: hasDub ? 'dub' : '', hot: hasHot ? '🔥' : '' });
     });
 
     let filtered = metas;
-    if (cat === 'thai') {
-      filtered = metas.filter(m => m.lang === 'dub');
-    } else if (cat === 'new') {
-      filtered = metas.slice(0, 24);
-    }
+    if (cat === 'thai') filtered = metas.filter(m => m.lang === 'dub');
+    else if (cat === 'new') filtered = metas.slice(0, 24);
 
     const hasNext = metas.length >= 12 || $('a[rel="next"]').length > 0;
-    const result = {
-      metas: filtered,
-      page, hasNext, cat,
-      raw_len: html.length,
-      has_book: html.includes('book-item'),
-      url_tried: url,
-      total_found: metas.length
-    };
+    const result = { metas: filtered, page, hasNext, cat, raw_len: html.length, has_book: html.includes('book-item'), url_tried: url, total_found: metas.length };
     setCache(cacheKey, result);
     res.json(result);
   } catch (e) {
@@ -557,7 +549,7 @@ app.get('/api/catalog', async (req, res) => {
   }
 });
 
-// ---------------- API: Meta (รายการตอน) ----------------
+// ---------------- API: Meta ----------------
 app.get('/api/meta/:slug', async (req, res) => {
   try {
     const slug = req.params.slug;
@@ -572,73 +564,71 @@ app.get('/api/meta/:slug', async (req, res) => {
     const episodes = [];
     const seen = new Set();
 
-    // 1) หา episode links ทั้งหมดใน HTML
     $('a[href*="/episodes/"]').each((_, el) => {
       const href = $(el).attr('href') || '';
       if (!href.includes('/episodes/episode-')) return;
       const epSlug = href.replace(/^\/episodes\//, '').replace(/\/$/, '').split('?')[0];
       if (!epSlug || seen.has(epSlug)) return;
       seen.add(epSlug);
-
       const m = epSlug.match(/^episode-(\d+)/);
       const epNum = m ? m[1] : String(episodes.length + 1);
       const title = $(el).text().trim() || `ตอนที่ ${epNum}`;
       episodes.push({ ep: epNum, title, slug: epSlug });
     });
 
-    // 2) หา __NEXT_DATA__ JSON (มี episodes ทั้งหมด)
-    if (!episodes.length) {
+    if (episodes.length <= 1) {
       const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
       if (m) {
         try {
           const nextData = JSON.parse(m[1]);
-          // หา episodes ใน JSON ทุกระดับ
-          const findEpisodes = (obj) => {
-            if (!obj || typeof obj !== 'object') return null;
-            if (Array.isArray(obj) && obj.length > 0 && obj[0]?.episode_number !== undefined) return obj;
-            if (Array.isArray(obj) && obj.length > 0 && obj[0]?.episodeNumber !== undefined) return obj;
-            if (Array.isArray(obj) && obj.length > 0 && obj[0]?.episode !== undefined) return obj;
-            for (const key of Object.keys(obj)) {
-              if (key.toLowerCase().includes('episode')) {
-                const found = findEpisodes(obj[key]);
-                if (found) return found;
+          const found = [];
+          function search(obj) {
+            if (!obj || typeof obj !== 'object') return;
+            if (Array.isArray(obj) && obj.length > 0) {
+              const first = obj[0];
+              if (first && (first.episode_number !== undefined || first.episodeNumber !== undefined || first.episode !== undefined)) {
+                obj.forEach((ep, i) => {
+                  const epNum = ep.episode_number || ep.episodeNumber || ep.episode || (i + 1);
+                  let epSlug = ep.episodeSlug || ep.slug || ep.episode_url || ep.url || '';
+                  if (epSlug.startsWith('/episodes/')) epSlug = epSlug.replace('/episodes/', '');
+                  if (epSlug.startsWith('episode-')) {
+                    found.push({ ep: String(epNum), title: ep.title || `ตอนที่ ${epNum}`, slug: epSlug });
+                  } else {
+                    const baseSlug = slug.replace(/^episode-\d+-/, '');
+                    found.push({ ep: String(epNum), title: ep.title || `ตอนที่ ${epNum}`, slug: `episode-${epNum}-${baseSlug}` });
+                  }
+                });
+                return;
               }
             }
-            for (const key of Object.keys(obj)) {
-              const found = findEpisodes(obj[key]);
-              if (found) return found;
-            }
-            return null;
-          };
-          const epList = findEpisodes(nextData);
-          if (epList) {
-            epList.forEach((ep, i) => {
-              const epNum = ep.episode_number || ep.episodeNumber || ep.episode || (i + 1);
-              episodes.push({
-                ep: String(epNum),
-                title: ep.title || ep.episode_title || ep.episodeTitle || `ตอนที่ ${epNum}`,
-                slug: slug
-              });
-            });
+            for (const key of Object.keys(obj)) { search(obj[key]); if (found.length > 0) return; }
+          }
+          search(nextData);
+          if (found.length > episodes.length) {
+            episodes.length = 0;
+            found.forEach(e => { if (!seen.has(e.slug)) { seen.add(e.slug); episodes.push(e); } });
           }
         } catch(_) {}
       }
     }
 
-    // 3) ถ้ายังไม่เจอ → สร้างปุ่ม EP 1..20 (fallback)
-    if (!episodes.length) {
-      for (let i = 1; i <= 20; i++) {
-        episodes.push({ ep: String(i), title: `ตอนที่ ${i}`, slug: slug });
+    if (episodes.length <= 1) {
+      const slugParts = slug.match(/^episode-\d+-(.+)/);
+      const restSlug = slugParts ? slugParts[1] : slug;
+      const foundFromHtml = [...html.matchAll(/episode-(\d+)-[^"'<>]+/g)];
+      const epSet = new Set();
+      foundFromHtml.forEach(m => {
+        const epNum = m[1];
+        const fullSlug = m[0];
+        if (!epSet.has(fullSlug)) { epSet.add(fullSlug); episodes.push({ ep: epNum, title: `ตอนที่ ${epNum}`, slug: fullSlug }); }
+      });
+      if (!episodes.length) {
+        for (let i = 1; i <= 30; i++) episodes.push({ ep: String(i), title: `ตอนที่ ${i}`, slug: `episode-${i}-${restSlug}` });
       }
     }
 
     episodes.sort((a, b) => parseInt(a.ep) - parseInt(b.ep));
-    const result = {
-      episodes,
-      total: episodes.length,
-      html_len: html.length,
-      has_ep: html.includes('/episodes/episode-')
-    };
+    const result = { episodes, total: episodes.length, html_len: html.length, has_ep: html.includes('/episodes/episode-') };
     setCache(cacheKey, result);
     res.json(result);
   } catch (e) {
@@ -658,12 +648,7 @@ app.get('/api/stream/:slug', async (req, res) => {
     const html = await fetchHtml(pageUrl);
 
     let videoUrl = findM3u8(html);
-    const result = {
-      url: videoUrl,
-      referer: pageUrl,
-      error: videoUrl ? undefined : 'ไม่พบลิงก์ m3u8',
-      html_len: html.length
-    };
+    const result = { url: videoUrl, referer: pageUrl, error: videoUrl ? undefined : 'ไม่พบลิงก์ m3u8', html_len: html.length };
     if (videoUrl) setCache(cacheKey, result, 2 * 60 * 1000);
     res.json(result);
   } catch (e) {
@@ -677,23 +662,16 @@ app.get('/proxy', async (req, res) => {
     const target = req.query.url;
     const ref = req.query.ref || (BASE_URL + '/th');
     if (!target) return res.status(400).send('missing url');
-    const headers = {
-      'User-Agent': UA, 'Referer': ref, 'Origin': BASE_URL,
-      'Accept': '*/*', 'Accept-Language': 'th-TH,th;q=0.9,en;q=0.8'
-    };
-    const r = await axios.get(target, {
-      responseType: 'stream', headers, timeout: 30000, maxRedirects: 5, validateStatus: () => true
-    });
+    const headers = { 'User-Agent': UA, 'Referer': ref, 'Origin': BASE_URL, 'Accept': '*/*', 'Accept-Language': 'th-TH,th;q=0.9,en;q=0.8' };
+    const r = await axios.get(target, { responseType: 'stream', headers, timeout: 30000, maxRedirects: 5, validateStatus: () => true });
     const ct = r.headers['content-type'] || '';
     const isM3u8 = target.includes('.m3u8') || ct.includes('mpegurl') || ct.includes('m3u8');
     if (isM3u8) {
-      const chunks = [];
-      for await (const c of r.data) chunks.push(c);
+      const chunks = []; for await (const c of r.data) chunks.push(c);
       const text = Buffer.concat(chunks).toString('utf8');
       const base = new URL(target);
       const rewrite = (line) => {
-        line = line.trim();
-        if (!line) return line;
+        line = line.trim(); if (!line) return line;
         if (line.startsWith('#EXT-X-KEY') || line.startsWith('#EXT-X-MAP')) {
           return line.replace(/URI="([^"]+)"/g, (_, u) => {
             const abs = new URL(u, base).toString();
