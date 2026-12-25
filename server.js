@@ -43,25 +43,6 @@ async function fetchHtml(url, referer = BASE_URL + '/th') {
   return typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
 }
 
-async function fetchJson(url, referer = BASE_URL + '/th') {
-  try {
-    const res = await axios.get(url, {
-      headers: {
-        'User-Agent': UA,
-        'Accept': 'application/json, text/plain, */*',
-        'Referer': referer,
-        'Origin': BASE_URL
-      },
-      timeout: 15000,
-      validateStatus: () => true
-    });
-    if (res.status === 200) {
-      return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-    }
-  } catch (_) {}
-  return null;
-}
-
 // ---------------- Extractors ----------------
 function cleanText(t) {
   return (t || '').replace(/\\\//g, '/').replace(/\\u0026/g, '&').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
@@ -72,9 +53,7 @@ function findM3u8(text) {
   const s = cleanText(text);
   const pats = [
     /(https?:\/\/v-mps\.crazymaplestudios\.com\/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?)/i,
-    /(https?:\/\/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?)/i,
-    /"file"\s*:\s*"(https?:[^"]+)"/i,
-    /"source"\s*:\s*"(https?:[^"]+)"/i
+    /(https?:\/\/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?)/i
   ];
   for (const p of pats) {
     const m = s.match(p);
@@ -83,53 +62,27 @@ function findM3u8(text) {
   return '';
 }
 
-// ✅ ดึง bookId จาก slug
-function extractBookId(slug) {
-  // slug = episode-1-{title}-{bookId}-{code}  또는  episode-1-{title}-{bookId}-{code}
-  // หาตัวเลข 6+ หลัก (通常会เจอ bookId)
-  const parts = slug.split('-');
-  for (let i = parts.length - 1; i >= 0; i--) {
-    if (/^\d{6,}$/.test(parts[i])) return parts[i];
-  }
-  // ลองหาจาก pattern book_id ใน slug (เช่น 112094)
-  const m = slug.match(/(\d{6,})/);
-  if (m) return m[1];
-  return '';
+// ✅ ดึง __NEXT_DATA__ JSON
+function extractNextData(html) {
+  const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!m) return null;
+  try { return JSON.parse(m[1]); } catch (_) { return null; }
 }
 
-// ✅ ดึง episodes จาก API
-async function fetchEpisodesFromApi(bookId) {
-  if (!bookId) return [];
-  const endpoints = [
-    `https://www.reelshort.com/api/v1/book/${bookId}/episodes?lang=th`,
-    `https://www.reelshort.com/api/v1/book/${bookId}/episodes`,
-    `https://www.reelshort.com/api/v2/book/${bookId}`,
-    `https://www.reelshort.com/api/book/${bookId}/episodes`,
-    `https://www.reelshort.com/api/v1/episodes?book_id=${bookId}`,
-    `https://www.reelshort.com/api/v1/books/${bookId}/episodes`
-  ];
-  for (const url of endpoints) {
-    const data = await fetchJson(url);
-    if (!data) continue;
-    // หา array episodes
-    const candidates = [
-      data.data?.episodes,
-      data.episodes,
-      data.data?.list,
-      data.data?.episodeList,
-      data.book?.episodes,
-      data.episodeList,
-      Array.isArray(data.data) ? data.data : null
-    ];
-    for (const arr of candidates) {
-      if (Array.isArray(arr) && arr.length > 0) {
-        console.log('API hit:', url, 'episodes:', arr.length);
-        return arr;
-      }
-    }
-  }
-  console.log('API failed for bookId:', bookId);
-  return [];
+// ✅ ดึง book_id + chapter_id จาก slug: episode-{N}-{title}-{book_id}-{chapter_id}
+function parseSlug(slug) {
+  const parts = slug.split('-');
+  // chapter_id = ตัวสุดท้าย (10 chars alphanumeric)
+  const chapter_id = parts[parts.length - 1];
+  // book_id = ตัวก่อน chapter_id (24 hex chars)
+  const book_id = parts[parts.length - 2];
+  // ep number = ตัวที่ 2 (episode-{N}-...)
+  const epMatch = slug.match(/^episode-(\d+)-/);
+  const ep = epMatch ? epMatch[1] : '1';
+  // title = ระหว่าง episode-N- กับ book_id
+  const titleMatch = slug.match(/^episode-\d+-(.+?)-[a-f0-9]{24}-[a-z0-9]{10}$/);
+  const title = titleMatch ? titleMatch[1] : parts.slice(2, parts.length - 2).join('-');
+  return { ep, title, book_id, chapter_id };
 }
 
 // ---------------- Web UI ----------------
@@ -263,6 +216,7 @@ app.get('/', (req, res) => {
 
 <script>
 let currentSlug='', currentEpNum=1, currentSeriesName='', currentSeriesPoster='', currentTotalEps=0;
+let currentBookId='', currentChapterId='';
 let currentRef='', hls=null;
 let currentSearch='', currentPage=1, currentCat='all', loading=false;
 let lastFocusedCard = null;
@@ -348,7 +302,7 @@ function loadCatalog(search, append=false){
       if(!append) grid.innerHTML='';
       if(data.error){ grid.innerHTML='<div style="padding:20px;color:#e74c3c">❌ '+data.error+'</div>'; return; }
       if(!data.metas || !data.metas.length){
-        grid.innerHTML='<div style="padding:20px;color:#888;font-size:12px">ไม่พบรายการ<br>debug: raw_len='+(data.raw_len||0)+' has_book='+(data.has_book||false)+'</div>';
+        grid.innerHTML='<div style="padding:20px;color:#888;font-size:12px">ไม่พบรายการ</div>';
         return;
       }
       data.metas.forEach((m, i) => {
@@ -429,21 +383,22 @@ async function openSeries(slug, seriesName='', poster='', startEp=1){
   if(hls){ hls.destroy(); hls=null; }
   try{
     const res = await fetch('/api/meta/' + encodeURIComponent(slug)).then(r=>r.json());
+    currentBookId = res.book_id || '';
     currentTotalEps = res.episodes ? res.episodes.length : 0;
     episodesList = res.episodes || [];
     epsBox.innerHTML='';
     if(!episodesList.length){
-      epsBox.innerHTML='<span style="color:#888">ไม่พบตอน (debug: bookId='+(res.bookId||'-')+', ep='+currentTotalEps+')</span>';
+      epsBox.innerHTML='<span style="color:#888">ไม่พบตอน (debug: bookId='+(res.book_id||'-')+', ep='+currentTotalEps+')</span>';
       return;
     }
     let targetBtn = null;
     episodesList.forEach((ep, i)=>{
       const b=document.createElement('button');
-      b.textContent=ep.title; b.dataset.epNum=ep.ep; b.dataset.epSlug=ep.slug || slug; b.tabIndex=0;
+      b.textContent=ep.title; b.dataset.epNum=ep.ep; b.dataset.epSlug=ep.slug || slug; b.dataset.chapterId=ep.chapter_id || ''; b.tabIndex=0;
       b.onclick=()=>{
         document.querySelectorAll('#eps button').forEach(x=>x.classList.remove('active'));
         b.classList.add('active');
-        playEp(b.dataset.epSlug, ep.ep, ep.title);
+        playEp(b.dataset.epSlug, ep.ep, ep.title, b.dataset.chapterId, ep.book_id || '');
       };
       epsBox.appendChild(b);
       if (String(ep.ep) === String(startEp)) targetBtn = b;
@@ -451,11 +406,11 @@ async function openSeries(slug, seriesName='', poster='', startEp=1){
     if (targetBtn) {
       targetBtn.classList.add('active');
       targetBtn.focus();
-      playEp(targetBtn.dataset.epSlug, startEp, targetBtn.textContent);
+      playEp(targetBtn.dataset.epSlug, startEp, targetBtn.textContent, targetBtn.dataset.chapterId, res.book_id || '');
     } else if (epsBox.querySelector('button')) {
       const first = epsBox.querySelector('button');
       first.classList.add('active');
-      playEp(first.dataset.epSlug, episodesList[0].ep, episodesList[0].title);
+      playEp(first.dataset.epSlug, episodesList[0].ep, episodesList[0].title, first.dataset.chapterId, episodesList[0].book_id || '');
     }
   }catch(e){ epsBox.innerHTML='<span style="color:#e74c3c">Error: '+e.message+'</span>'; }
 }
@@ -475,7 +430,7 @@ function exitFullscreen(){
   document.body.classList.remove('is-fullscreen');
 }
 
-async function playEp(epSlug, epNum, epTitle){
+async function playEp(epSlug, epNum, epTitle, chapterId='', bookId=''){
   if (epSlug === currentSlug && currentEpNum === epNum && video.src) {
     document.body.classList.remove('in-ep-select');
     video.style.display = '';
@@ -484,13 +439,17 @@ async function playEp(epSlug, epNum, epTitle){
   }
   document.body.classList.remove('in-ep-select');
   currentEpNum=epNum; pTitle.textContent = epTitle || ('ตอนที่ ' + epNum);
+  currentChapterId = chapterId;
   video.style.display = '';
   showStatus('กำลังดึงลิงก์เล่น...');
   try { video.pause(); } catch(_) {}
   if(hls){ hls.destroy(); hls=null; }
   recordHistory(currentSlug, currentSeriesName, currentSeriesPoster, epNum, currentTotalEps);
   try{
-    const res = await fetch('/api/stream/' + encodeURIComponent(epSlug)).then(r=>r.json());
+    // ✅ ส่งทั้ง slug + chapter_id ไป /api/stream
+    let url = '/api/stream/' + encodeURIComponent(epSlug);
+    if (chapterId) url += '?chapter_id=' + encodeURIComponent(chapterId);
+    const res = await fetch(url).then(r=>r.json());
     if(!res.url){ showStatus('ดึงลิงก์ไม่ได้: ' + (res.error||'ไม่พบวิดีโอ')); return; }
     const proxied = '/proxy?url=' + encodeURIComponent(res.url) + '&ref=' + encodeURIComponent(res.referer || currentRef);
     showStatus('กำลังเล่น...');
@@ -619,101 +578,74 @@ app.get('/api/meta/:slug', async (req, res) => {
     const cached = getCache(cacheKey);
     if (cached) return res.json(cached);
 
-    // ✅ ดึง bookId จาก slug
-    const bookId = extractBookId(slug);
-    console.log('meta slug:', slug, 'bookId:', bookId);
+    // ✅ parse slug: episode-{N}-{title}-{book_id}-{chapter_id}
+    const parsed = parseSlug(slug);
+    const book_id = parsed.book_id;
+    const title = parsed.title;
+    console.log('meta parsed:', parsed);
 
     const episodes = [];
-    const seen = new Set();
 
-    // 1) ลอง API ก่อน
-    if (bookId) {
-      const apiEps = await fetchEpisodesFromApi(bookId);
-      if (apiEps.length > 0) {
-        apiEps.forEach((ep, i) => {
-          const epNum = ep.episode_number || ep.episodeNumber || ep.episode || (i + 1);
-          let epSlug = ep.slug || ep.episode_slug || ep.episodeSlug || '';
-          // ถ้า API ไม่ได้ slug → ใช้ slug เดิม (เปลี่ยนเลข EP)
-          if (!epSlug) {
-            const baseSlug = slug.replace(/^episode-\d+-/, '');
-            epSlug = `episode-${epNum}-${baseSlug}`;
+    // ✅ ดึง EP list จากหน้า movie: /th/movie/{title}-{book_id}
+    if (book_id && title) {
+      const movieUrl = `${BASE_URL}/th/movie/${encodeURIComponent(title)}-${book_id}`;
+      console.log('fetch movie page:', movieUrl);
+      const movieHtml = await fetchHtml(movieUrl);
+      const nextData = extractNextData(movieHtml);
+
+      if (nextData) {
+        // หา episodes[] ใน __NEXT_DATA__
+        const findEpisodes = (obj) => {
+          if (!obj || typeof obj !== 'object') return null;
+          if (Array.isArray(obj) && obj.length > 0) {
+            const f = obj[0];
+            if (f && (f.chapter_id || f.serial_number !== undefined || f.episode_number !== undefined)) {
+              return obj;
+            }
           }
-          episodes.push({
-            ep: String(epNum),
-            title: ep.title || ep.episode_title || `ตอนที่ ${epNum}`,
-            slug: epSlug,
-            episode_id: ep.episode_id || ep.episodeId || ep.id
+          for (const k of Object.keys(obj)) {
+            const f = findEpisodes(obj[k]);
+            if (f) return f;
+          }
+          return null;
+        };
+        const epArr = findEpisodes(nextData);
+        console.log('movie page episodes found:', epArr ? epArr.length : 0);
+
+        if (epArr) {
+          epArr.forEach((ep) => {
+            const epNum = ep.serial_number || ep.episode_number || ep.episodeNumber || ep.episode;
+            const chapter_id = ep.chapter_id || ep.chapterId || '';
+            const epTitle = ep.chapter_title || ep.title || `ตอนที่ ${epNum}`;
+            episodes.push({
+              ep: String(epNum),
+              title: epTitle,
+              chapter_id: chapter_id,
+              book_id: book_id,
+              slug: `episode-${epNum}-${title}-${book_id}-${chapter_id}`
+            });
           });
-        });
-      }
-    }
-
-    // 2) ถ้า API ไม่ผ่าน → ดึง HTML + parse
-    let html = '';
-    if (!episodes.length) {
-      const pageUrl = `${BASE_URL}/th/episodes/${slug}`;
-      html = await fetchHtml(pageUrl);
-      const $ = cheerio.load(html);
-
-      $('a[href*="/episodes/"]').each((_, el) => {
-        const href = $(el).attr('href') || '';
-        if (!href.includes('/episodes/episode-')) return;
-        const epSlug = href.replace(/^\/episodes\//, '').replace(/\/$/, '').split('?')[0];
-        if (!epSlug || seen.has(epSlug)) return;
-        seen.add(epSlug);
-        const m = epSlug.match(/^episode-(\d+)/);
-        const epNum = m ? m[1] : String(episodes.length + 1);
-        const title = $(el).text().trim() || `ตอนที่ ${epNum}`;
-        episodes.push({ ep: epNum, title, slug: epSlug });
-      });
-
-      // __NEXT_DATA__
-      if (episodes.length <= 1) {
-        const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
-        if (m) {
-          try {
-            const nextData = JSON.parse(m[1]);
-            const found = [];
-            function search(obj) {
-              if (!obj || typeof obj !== 'object') return;
-              if (Array.isArray(obj) && obj.length > 0) {
-                const first = obj[0];
-                if (first && (first.episode_number !== undefined || first.episodeNumber !== undefined || first.episode !== undefined)) {
-                  obj.forEach((ep, i) => {
-                    const epNum = ep.episode_number || ep.episodeNumber || ep.episode || (i + 1);
-                    let epSlug = ep.episodeSlug || ep.slug || ep.episode_url || ep.url || '';
-                    if (epSlug.startsWith('/episodes/')) epSlug = epSlug.replace('/episodes/', '');
-                    if (epSlug.startsWith('episode-')) {
-                      found.push({ ep: String(epNum), title: ep.title || `ตอนที่ ${epNum}`, slug: epSlug });
-                    } else {
-                      const baseSlug = slug.replace(/^episode-\d+-/, '');
-                      found.push({ ep: String(epNum), title: ep.title || `ตอนที่ ${epNum}`, slug: `episode-${epNum}-${baseSlug}` });
-                    }
-                  });
-                  return;
-                }
-              }
-              for (const key of Object.keys(obj)) { search(obj[key]); if (found.length > 0) return; }
-            }
-            search(nextData);
-            if (found.length > episodes.length) {
-              episodes.length = 0;
-              found.forEach(e => { if (!seen.has(e.slug)) { seen.add(e.slug); episodes.push(e); } });
-            }
-          } catch(_) {}
         }
       }
-    }
 
-    // 3) fallback: สร้าง 30 ปุ่มจาก slug ที่ให้มา
-    if (episodes.length <= 1) {
-      const baseSlug = slug.replace(/^episode-\d+-/, '');
-      for (let i = 1; i <= 30; i++) {
-        episodes.push({
-          ep: String(i),
-          title: `ตอนที่ ${i}`,
-          slug: `episode-${i}-${baseSlug}`
-        });
+      // ถ้าไม่เจอ → หา chapter_id จาก script อื่นๆ ใน movieHtml
+      if (!episodes.length) {
+        const matches = [...movieHtml.matchAll(/chapter_id["']?\s*[:=]\s*["']([a-z0-9]+)["']/g)];
+        const chapterSet = new Set(matches.map(m => m[1]));
+        console.log('chapter_id from script:', chapterSet.size);
+        if (chapterSet.size > 0) {
+          let i = 1;
+          chapterSet.forEach(cid => {
+            episodes.push({
+              ep: String(i),
+              title: `ตอนที่ ${i}`,
+              chapter_id: cid,
+              book_id,
+              slug: `episode-${i}-${title}-${book_id}-${cid}`
+            });
+            i++;
+          });
+        }
       }
     }
 
@@ -721,9 +653,8 @@ app.get('/api/meta/:slug', async (req, res) => {
     const result = {
       episodes,
       total: episodes.length,
-      html_len: html.length,
-      has_ep: html.includes('/episodes/episode-'),
-      bookId
+      book_id,
+      chapter_count: episodes.length
     };
     setCache(cacheKey, result);
     res.json(result);
@@ -742,12 +673,20 @@ app.get('/api/stream/:slug', async (req, res) => {
 
     const pageUrl = `${BASE_URL}/th/episodes/${slug}`;
     const html = await fetchHtml(pageUrl);
-    let videoUrl = findM3u8(html);
+
+    // ✅ 1) ดึง video_url จาก __NEXT_DATA__ โดยตรง
+    let videoUrl = '';
+    const nextData = extractNextData(html);
+    if (nextData?.props?.pageProps?.data?.video_url) {
+      videoUrl = nextData.props.pageProps.data.video_url;
+    }
+    // 2) fallback: regex m3u8
+    if (!videoUrl) videoUrl = findM3u8(html);
+
     const result = {
       url: videoUrl,
       referer: pageUrl,
-      error: videoUrl ? undefined : 'ไม่พบลิงก์ m3u8',
-      html_len: html.length
+      error: videoUrl ? undefined : 'ไม่พบลิงก์ m3u8'
     };
     if (videoUrl) setCache(cacheKey, result, 2 * 60 * 1000);
     res.json(result);
