@@ -370,7 +370,10 @@ async function openSeries(slug, seriesName='', poster='', startEp=1){
     const res = await fetch('/api/meta/' + encodeURIComponent(slug)).then(r=>r.json());
     currentTotalEps = res.episodes ? res.episodes.length : 0;
     epsBox.innerHTML='';
-    if(!res.episodes||!res.episodes.length){ epsBox.innerHTML='<span style="color:#888">ไม่พบตอน</span>'; return; }
+    if(!res.episodes||!res.episodes.length){
+      epsBox.innerHTML='<span style="color:#888">ไม่พบตอน (debug: '+JSON.stringify({len:res.html_len,has_ep:res.has_ep})+'）</span>';
+      return;
+    }
     let targetBtn = null;
     res.episodes.forEach((ep, i)=>{
       const b=document.createElement('button');
@@ -481,7 +484,7 @@ document.addEventListener('keydown', (e)=>{
 </html>`);
 });
 
-// ---------------- API: Catalog (ใช้ all-movies เป็นหลัก แล้วกรอง) ----------------
+// ---------------- API: Catalog ----------------
 app.get('/api/catalog', async (req, res) => {
   try {
     const search = req.query.search || '';
@@ -569,6 +572,7 @@ app.get('/api/meta/:slug', async (req, res) => {
     const episodes = [];
     const seen = new Set();
 
+    // 1) หา episode links ทั้งหมดใน HTML
     $('a[href*="/episodes/"]').each((_, el) => {
       const href = $(el).attr('href') || '';
       if (!href.includes('/episodes/episode-')) return;
@@ -582,25 +586,59 @@ app.get('/api/meta/:slug', async (req, res) => {
       episodes.push({ ep: epNum, title, slug: epSlug });
     });
 
+    // 2) หา __NEXT_DATA__ JSON (มี episodes ทั้งหมด)
     if (!episodes.length) {
       const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
       if (m) {
         try {
           const nextData = JSON.parse(m[1]);
-          const book = nextData?.props?.pageProps?.book || nextData?.props?.pageProps?.bookInfo || {};
-          const epList = book?.episodes || book?.episodeList || [];
-          if (Array.isArray(epList)) {
+          // หา episodes ใน JSON ทุกระดับ
+          const findEpisodes = (obj) => {
+            if (!obj || typeof obj !== 'object') return null;
+            if (Array.isArray(obj) && obj.length > 0 && obj[0]?.episode_number !== undefined) return obj;
+            if (Array.isArray(obj) && obj.length > 0 && obj[0]?.episodeNumber !== undefined) return obj;
+            if (Array.isArray(obj) && obj.length > 0 && obj[0]?.episode !== undefined) return obj;
+            for (const key of Object.keys(obj)) {
+              if (key.toLowerCase().includes('episode')) {
+                const found = findEpisodes(obj[key]);
+                if (found) return found;
+              }
+            }
+            for (const key of Object.keys(obj)) {
+              const found = findEpisodes(obj[key]);
+              if (found) return found;
+            }
+            return null;
+          };
+          const epList = findEpisodes(nextData);
+          if (epList) {
             epList.forEach((ep, i) => {
               const epNum = ep.episode_number || ep.episodeNumber || ep.episode || (i + 1);
-              episodes.push({ ep: String(epNum), title: ep.title || `ตอนที่ ${epNum}`, slug: slug });
+              episodes.push({
+                ep: String(epNum),
+                title: ep.title || ep.episode_title || ep.episodeTitle || `ตอนที่ ${epNum}`,
+                slug: slug
+              });
             });
           }
         } catch(_) {}
       }
     }
 
+    // 3) ถ้ายังไม่เจอ → สร้างปุ่ม EP 1..20 (fallback)
+    if (!episodes.length) {
+      for (let i = 1; i <= 20; i++) {
+        episodes.push({ ep: String(i), title: `ตอนที่ ${i}`, slug: slug });
+      }
+    }
+
     episodes.sort((a, b) => parseInt(a.ep) - parseInt(b.ep));
-    const result = { episodes, total: episodes.length };
+    const result = {
+      episodes,
+      total: episodes.length,
+      html_len: html.length,
+      has_ep: html.includes('/episodes/episode-')
+    };
     setCache(cacheKey, result);
     res.json(result);
   } catch (e) {
