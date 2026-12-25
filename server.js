@@ -154,7 +154,7 @@ app.get('/', (req, res) => {
   <button onclick="doSearch()" tabindex="0">ค้นหา</button>
 </div>
 <div id="catTabs">
-  <button class="cat-tab" data-cat="all" tabindex="0">ทั้งหมด</button>
+  <button class="cat-tab active" data-cat="all" tabindex="0">ทั้งหมด</button>
   <button class="cat-tab" data-cat="new" tabindex="0">มาใหม่ 💥</button>
   <button class="cat-tab" data-cat="thai" tabindex="0">ละครพากย์ไทย</button>
 </div>
@@ -268,37 +268,50 @@ function clearHistory(){ if (confirm('ล้างประวัติการ
 function loadCatalog(search, append=false){
   if(loading) return;
   loading=true;
-  if(!append){ currentSearch=search||''; currentPage=1; grid.innerHTML='กำลังโหลด...'; }
+  if(!append){ currentSearch=search||''; currentPage=1; grid.innerHTML='⏳ กำลังโหลด...'; }
   const params=new URLSearchParams();
   if(currentSearch) params.set('search', currentSearch);
   params.set('cat', currentCat);
   params.set('page', currentPage);
-  fetch('/api/catalog?'+params.toString()).then(r=>r.json()).then(data=>{
-    loading=false;
-    if(!append) grid.innerHTML='';
-    if(!append && (!data.metas||!data.metas.length)){
-      grid.innerHTML='<div style="padding:20px;color:#888">ไม่พบรายการ</div>'; return;
-    }
-    (data.metas||[]).forEach((m, i)=>{
-      const d=document.createElement('div'); d.className='card'; d.tabIndex=0;
-      let badges = '';
-      if (m.lang === 'dub') badges += '<span class="lang-badge">พากย์</span>';
-      if (m.hot) badges += '<span class="hot-badge">'+m.hot+'</span>';
-      const imgHtml=m.poster?'<img src="'+m.poster+'" loading="lazy" onerror="this.style.display=\\'none\\'">':'<div class="poster">ไม่มีปก</div>';
-      d.innerHTML='<div class="poster">'+badges+imgHtml+'</div><div class="t">'+m.name+'</div>';
-      d.onclick=()=>openSeries(m.slug, m.name, m.poster);
-      d.onkeydown=(e)=>{ if(e.key==='Enter'){ e.preventDefault(); openSeries(m.slug, m.name, m.poster); } };
-      grid.appendChild(d);
-      if(append && i===0) d.focus();
+  fetch('/api/catalog?'+params.toString())
+    .then(r => r.json())
+    .then(data => {
+      loading=false;
+      console.log('Catalog response:', { metas: data.metas?.length, raw_len: data.raw_len, has_book: data.has_book, url: data.url_tried, from_cache: data.from_cache });
+      if(!append) grid.innerHTML='';
+      if(data.error){
+        grid.innerHTML='<div style="padding:20px;color:#e74c3c">❌ '+data.error+'</div>';
+        return;
+      }
+      if(!data.metas || !data.metas.length){
+        grid.innerHTML='<div style="padding:20px;color:#888;font-size:12px">ไม่พบรายการ<br>debug: raw_len='+(data.raw_len||0)+' has_book='+(data.has_book||false)+'<br>url='+(data.url_tried||'-')+'</div>';
+        return;
+      }
+      data.metas.forEach((m, i) => {
+        const d=document.createElement('div'); d.className='card'; d.tabIndex=0;
+        let badges = '';
+        if (m.lang === 'dub') badges += '<span class="lang-badge">พากย์</span>';
+        if (m.hot) badges += '<span class="hot-badge">'+m.hot+'</span>';
+        const imgHtml=m.poster?'<img src="'+m.poster+'" loading="lazy" onerror="this.style.display=\\'none\\'">':'<div class="poster">ไม่มีปก</div>';
+        d.innerHTML='<div class="poster">'+badges+imgHtml+'</div><div class="t">'+m.name+'</div>';
+        d.onclick=()=>openSeries(m.slug, m.name, m.poster);
+        d.onkeydown=(e)=>{ if(e.key==='Enter'){ e.preventDefault(); openSeries(m.slug, m.name, m.poster); } };
+        grid.appendChild(d);
+        if(append && i===0) d.focus();
+      });
+      let btn=document.getElementById('loadMoreBtn');
+      if(btn) btn.remove();
+      if(data.hasNext){
+        btn=document.createElement('button'); btn.id='loadMoreBtn'; btn.textContent='โหลดเพิ่มเติม'; btn.tabIndex=0;
+        btn.onclick=()=>{ currentPage+=1; loadCatalog(currentSearch, true); };
+        grid.appendChild(btn);
+      }
+    })
+    .catch(e => {
+      loading=false;
+      console.error('Catalog fetch error:', e);
+      grid.innerHTML='<div style="padding:20px;color:#e74c3c">❌ Fetch Error: '+e.message+'</div>';
     });
-    let btn=document.getElementById('loadMoreBtn');
-    if(btn) btn.remove();
-    if(data.hasNext){
-      btn=document.createElement('button'); btn.id='loadMoreBtn'; btn.textContent='โหลดเพิ่มเติม'; btn.tabIndex=0;
-      btn.onclick=()=>{ currentPage+=1; loadCatalog(currentSearch, true); };
-      grid.appendChild(btn);
-    }
-  }).catch(e=>{ loading=false; grid.innerHTML='<div style="padding:20px;color:#e74c3c">Error: '+e.message+'</div>'; });
 }
 
 function doSearch(){ loadCatalog(qInput.value.trim(), false); }
@@ -312,7 +325,6 @@ document.querySelectorAll('.cat-tab').forEach(btn=>{
     loadCatalog('', false);
   };
 });
-document.querySelector('.cat-tab[data-cat="all"]').classList.add('active');
 
 function goHome(){
   try { video.pause(); } catch(_) {}
@@ -471,7 +483,7 @@ document.addEventListener('keydown', (e)=>{
 </html>`);
 });
 
-// ---------------- API: Catalog ----------------
+// ---------------- API: Catalog (ใช้ all-movies เป็นหลัก แล้วกรอง) ----------------
 app.get('/api/catalog', async (req, res) => {
   try {
     const search = req.query.search || '';
@@ -480,15 +492,12 @@ app.get('/api/catalog', async (req, res) => {
 
     const cacheKey = `catalog:${cat}:${search}:${page}`;
     const cached = getCache(cacheKey);
-    if (cached) return res.json(cached);
+    if (cached) return res.json({ ...cached, from_cache: true });
 
+    // ✅ ใช้ all-movies เป็นหลัก (ไม่พึ่ง shelf URL)
     let url;
     if (search) {
       url = `${BASE_URL}/th/search?q=${encodeURIComponent(search)}` + (page > 1 ? `&page=${page}` : '');
-    } else if (cat === 'new') {
-      url = page > 1 ? `${BASE_URL}/th/shelf/รุ่นใหม่-short-movies-dramas-51007803/${page}` : `${BASE_URL}/th/shelf/รุ่นใหม่-short-movies-dramas-51007803`;
-    } else if (cat === 'thai') {
-      url = page > 1 ? `${BASE_URL}/th/shelf/ละครพากย์ไทย-short-movies-dramas-51007804/${page}` : `${BASE_URL}/th/shelf/ละครพากย์ไทย-short-movies-dramas-51007804`;
     } else {
       url = page > 1 ? `${BASE_URL}/th/tags/all-movies/${page}` : `${BASE_URL}/th/tags/all-movies`;
     }
@@ -501,173 +510,4 @@ app.get('/api/catalog', async (req, res) => {
     $('div.book-item').each((_, el) => {
       const a = $(el).find('h2 a[href*="/episodes/"], h3 a[href*="/episodes/"]').first();
       const href = a.attr('href') || '';
-      if (!href) return;
-      const slug = href.replace(/^\/episodes\//, '').replace(/\/$/, '').replace(/^\//, '');
-      if (!slug || seen.has(slug)) return;
-      seen.add(slug);
-
-      const imgTag = $(el).find('img').first();
-      let img = imgTag.attr('src') || '';
-      if (img.startsWith('//')) img = 'https:' + img;
-      if (img.startsWith('/')) img = BASE_URL + img;
-      try { img = new URL(img).toString(); } catch(_) {}
-
-      const title = a.text().trim() || imgTag.attr('alt') || slug;
-      const hasDub = $(el).find('span').filter((_, s) => $(s).text().trim() === 'พากย์').length > 0;
-      const hasHot = $(el).find('span').filter((_, s) => $(s).text().trim() === 'เทรนด์').length > 0;
-
-      metas.push({
-        slug,
-        name: title,
-        poster: img,
-        lang: hasDub ? 'dub' : '',
-        hot: hasHot ? '🔥' : ''
-      });
-    });
-
-    const hasNext = metas.length >= 12 || $('a[rel="next"]').length > 0;
-    const result = { metas, page, hasNext, cat };
-    setCache(cacheKey, result);
-    res.json(result);
-  } catch (e) {
-    res.json({ metas: [], page: 1, hasNext: false, error: e.message });
-  }
-});
-
-// ---------------- API: Meta (รายการตอน) ----------------
-app.get('/api/meta/:slug', async (req, res) => {
-  try {
-    const slug = req.params.slug;
-    const cacheKey = `meta:${slug}`;
-    const cached = getCache(cacheKey);
-    if (cached) return res.json(cached);
-
-    const pageUrl = `${BASE_URL}/th/episodes/${slug}`;
-    const html = await fetchHtml(pageUrl);
-    const $ = cheerio.load(html);
-
-    const episodes = [];
-    const seen = new Set();
-
-    // 1) หา episode links ทั้งหมดใน HTML
-    $('a[href*="/episodes/"]').each((_, el) => {
-      const href = $(el).attr('href') || '';
-      if (!href.includes('/episodes/episode-')) return;
-      const epSlug = href.replace(/^\/episodes\//, '').replace(/\/$/, '').split('?')[0];
-      if (!epSlug || seen.has(epSlug)) return;
-      seen.add(epSlug);
-
-      const m = epSlug.match(/^episode-(\d+)/);
-      const epNum = m ? m[1] : String(episodes.length + 1);
-      const title = $(el).text().trim() || `ตอนที่ ${epNum}`;
-
-      episodes.push({ ep: epNum, title, slug: epSlug });
-    });
-
-    // 2) ถ้าไม่เจอจาก DOM ให้ลอง __NEXT_DATA__
-    if (!episodes.length) {
-      const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
-      if (m) {
-        try {
-          const nextData = JSON.parse(m[1]);
-          const book = nextData?.props?.pageProps?.book || nextData?.props?.pageProps?.bookInfo || {};
-          const epList = book?.episodes || book?.episodeList || [];
-          if (Array.isArray(epList)) {
-            epList.forEach((ep, i) => {
-              const epNum = ep.episode_number || ep.episodeNumber || ep.episode || (i + 1);
-              episodes.push({
-                ep: String(epNum),
-                title: ep.title || `ตอนที่ ${epNum}`,
-                slug: slug
-              });
-            });
-          }
-        } catch(_) {}
-      }
-    }
-
-    episodes.sort((a, b) => parseInt(a.ep) - parseInt(b.ep));
-    const result = { episodes, total: episodes.length };
-    setCache(cacheKey, result);
-    res.json(result);
-  } catch (e) {
-    res.json({ episodes: [], total: 0, error: e.message });
-  }
-});
-
-// ---------------- API: Stream ----------------
-app.get('/api/stream/:slug', async (req, res) => {
-  try {
-    const slug = req.params.slug;
-    const cacheKey = `stream:${slug}`;
-    const cached = getCache(cacheKey);
-    if (cached) return res.json(cached);
-
-    const pageUrl = `${BASE_URL}/th/episodes/${slug}`;
-    const html = await fetchHtml(pageUrl);
-
-    let videoUrl = findM3u8(html);
-    const result = {
-      url: videoUrl,
-      referer: pageUrl,
-      error: videoUrl ? undefined : 'ไม่พบลิงก์ m3u8',
-      html_len: html.length,
-      htmlSample: videoUrl ? undefined : html.slice(0, 800)
-    };
-    if (videoUrl) setCache(cacheKey, result, 2 * 60 * 1000);
-    res.json(result);
-  } catch (e) {
-    res.json({ url: '', error: e.message });
-  }
-});
-
-// ---------------- Proxy ----------------
-app.get('/proxy', async (req, res) => {
-  try {
-    const target = req.query.url;
-    const ref = req.query.ref || (BASE_URL + '/th');
-    if (!target) return res.status(400).send('missing url');
-    const headers = {
-      'User-Agent': UA, 'Referer': ref, 'Origin': BASE_URL,
-      'Accept': '*/*', 'Accept-Language': 'th-TH,th;q=0.9,en;q=0.8'
-    };
-    const r = await axios.get(target, {
-      responseType: 'stream', headers, timeout: 30000, maxRedirects: 5, validateStatus: () => true
-    });
-    const ct = r.headers['content-type'] || '';
-    const isM3u8 = target.includes('.m3u8') || ct.includes('mpegurl') || ct.includes('m3u8');
-    if (isM3u8) {
-      const chunks = [];
-      for await (const c of r.data) chunks.push(c);
-      const text = Buffer.concat(chunks).toString('utf8');
-      const base = new URL(target);
-      const rewrite = (line) => {
-        line = line.trim();
-        if (!line) return line;
-        if (line.startsWith('#EXT-X-KEY') || line.startsWith('#EXT-X-MAP')) {
-          return line.replace(/URI="([^"]+)"/g, (_, u) => {
-            const abs = new URL(u, base).toString();
-            return `URI="/proxy?url=${encodeURIComponent(abs)}&ref=${encodeURIComponent(ref)}"`;
-          });
-        }
-        if (line.startsWith('#')) return line;
-        const abs = new URL(line, base).toString();
-        return `/proxy?url=${encodeURIComponent(abs)}&ref=${encodeURIComponent(ref)}`;
-      };
-      const rewritten = text.split('\n').map(rewrite).join('\n');
-      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Cache-Control', 'no-cache');
-      return res.send(rewritten);
-    }
-    res.setHeader('Content-Type', ct || 'video/mp2t');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
-    r.data.pipe(res);
-  } catch (e) {
-    res.status(500).send('proxy error: ' + e.message);
-  }
-});
-
-const PORT = process.env.PORT || 8080;
-app.listen(PORT, () => console.log(`ReelShort TV running on http://localhost:${PORT}`));
+      if (!href) return
