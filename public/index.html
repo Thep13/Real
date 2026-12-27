@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>037HDDMovie TV</title>
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:#0f0a19;color:#fff;font-family:'Prompt',-apple-system,sans-serif;padding:14px;outline:none;overflow-x:hidden}
+  h1{font-size:24px;margin:0 0 8px;font-weight:800;background:linear-gradient(135deg,#ff8fb1,#a78bfa);-webkit-background-clip:text;background-clip:text;color:transparent;letter-spacing:.5px}
+  .topRow{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+  .topRow .search{margin-left:auto;display:flex;gap:8px}
+  .topRow .search input{width:220px;padding:10px 14px;border-radius:10px;border:2px solid #2a2438;background:#15111e;color:#fff;font-size:14px;font-family:inherit}
+  .topRow .search input:focus{outline:none;border-color:#ff8fb1}
+  .topRow .search button{padding:10px 16px;border-radius:10px;border:2px solid transparent;background:linear-gradient(135deg,#ff8fb1,#a78bfa);color:#1a1625;font-weight:700;cursor:pointer;font-family:inherit}
+  .top-btn{background:linear-gradient(135deg,#ff8fb1,#a78bfa);color:#1a1625;border:2px solid transparent;padding:8px 16px;border-radius:10px;font-weight:700;cursor:pointer;font-size:14px;font-family:inherit}
+  .top-btn:focus{outline:none;border-color:#fff;box-shadow:0 0 0 4px rgba(255,143,177,.5);transform:scale(1.06)}
+  #catTabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+  .cat-tab{background:#15111e;color:#fff;border:2px solid transparent;padding:8px 14px;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit}
+  .cat-tab:focus{outline:none;border-color:#fff;background:#2a2438;transform:scale(1.05)}
+  .cat-tab.active{background:linear-gradient(135deg,#ff8fb1,#a78bfa);color:#1a1625}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px}
+  .card{background:#15111e;border-radius:12px;overflow:hidden;cursor:pointer;border:3px solid transparent;transition:transform .2s,border-color .2s;position:relative}
+  .card:focus{outline:none;border-color:#ff8fb1;transform:scale(1.05);box-shadow:0 8px 24px rgba(255,143,177,.4);z-index:2}
+  .card .poster{width:100%;aspect-ratio:2/3;background:#221c30;position:relative;overflow:hidden}
+  .card img{width:100%;height:100%;object-fit:cover;display:block}
+  .card .t{padding:10px 8px;font-size:12px;font-weight:600;text-align:center;line-height:1.35}
+  .card .imdb{position:absolute;top:6px;left:6px;padding:3px 8px;border-radius:6px;font-size:10px;font-weight:700;color:#fff;background:rgba(0,0,0,.8);z-index:2}
+  .card .quality{position:absolute;top:6px;right:6px;padding:3px 8px;border-radius:6px;font-size:10px;font-weight:700;color:#fff;z-index:2}
+  .card .quality.HD{background:#e53935}
+  .card .quality.SUB{background:#2563EB}
+  .card .quality.ZOOM{background:#f39c12}
+  #loadMore{grid-column:1/-1;padding:12px;border-radius:10px;border:2px solid transparent;background:linear-gradient(135deg,#ff8fb1,#a78bfa);color:#1a1625;font-size:14px;font-weight:700;cursor:pointer;margin-top:10px;font-family:inherit}
+  #loadMore:focus{outline:none;border-color:#fff}
+  .loading{text-align:center;padding:40px;color:#8b7fa3}
+
+  /* Player */
+  #player{position:fixed;inset:0;background:#000;display:none;flex-direction:column;z-index:999}
+  #playerWrap{flex:1;background:#000;position:relative}
+  #playerFrame{width:100%;height:100%;border:0;background:#000}
+  #floatingBar{position:absolute;top:14px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;z-index:30;pointer-events:none}
+  #floatingBar button{pointer-events:auto;background:rgba(0,0,0,.75);color:#fff;border:2px solid transparent;padding:10px 16px;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;backdrop-filter:blur(6px);font-family:inherit}
+  #floatingBar button:focus{outline:none;border-color:#fff;background:#6c5ce7;box-shadow:0 0 0 4px rgba(108,92,231,.6);transform:scale(1.08)}
+  #btnHomePlay{background:rgba(108,92,231,.9) !important}
+  .pTitle{color:#fff;font-size:14px;font-weight:600;background:rgba(0,0,0,.65);padding:8px 14px;border-radius:10px;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
+  body.is-fullscreen #floatingBar { display:none !important; }
+  body.is-fullscreen{padding:0;overflow:hidden}
+</style>
+</head>
+<body>
+<h1>037HDDMovie TV</h1>
+<div class="topRow">
+  <button class="top-btn" onclick="goHome()" tabindex="0">🏠 HOME</button>
+  <button class="top-btn" onclick="openHistory()" tabindex="0">📜 ประวัติการดู</button>
+  <div class="search">
+    <input id="q" placeholder="ค้นหาหนัง..." tabindex="0" />
+    <button onclick="doSearch()" tabindex="0">ค้นหา</button>
+  </div>
+</div>
+<div id="catTabs">
+  <button class="cat-tab active" data-cat="/" tabindex="0">หน้าแรก</button>
+  <button class="cat-tab" data-cat="/category/netflix/" tabindex="0">Netflix</button>
+  <button class="cat-tab" data-cat="/category/ดูซีรีย์/" tabindex="0">ซีรีย์ออนไลน์</button>
+  <button class="cat-tab" data-cat="/category/หนังใหม่-2026/" tabindex="0">หนังใหม่ 2026</button>
+  <button class="cat-tab" data-cat="/category/หนังไทย/" tabindex="0">หนังไทย</button>
+  <button class="cat-tab" data-cat="/category/ดูหนังหนังฝรั่ง/" tabindex="0">หนังฝรั่ง</button>
+  <button class="cat-tab" data-cat="/category/ดูหนัง-การ์ตูน/" tabindex="0">การ์ตูน</button>
+</div>
+<div id="grid" class="grid"><div class="loading">กำลังโหลด...</div></div>
+
+<div id="player">
+  <div id="playerWrap">
+    <div id="floatingBar">
+      <div class="pTitle" id="pTitle">กำลังเล่น</div>
+      <button id="btnHomePlay" tabindex="0">🏠 HOME</button>
+    </div>
+    <iframe id="playerFrame" allow="autoplay *; fullscreen *; picture-in-picture *" allowfullscreen></iframe>
+  </div>
+</div>
+
+<script>
+let currentCat='/', currentPage=1, loading=false;
+const grid=document.getElementById('grid'), player=document.getElementById('player'),
+      playerFrame=document.getElementById('playerFrame'),
+      pTitle=document.getElementById('pTitle'), qInput=document.getElementById('q'),
+      btnHomePlay=document.getElementById('btnHomePlay');
+
+function renderCard(m, append, i){
+  const d = document.createElement('div');
+  d.className = 'card'; d.tabIndex = 0;
+  let badges = '';
+  if (m.quality) badges += '<span class="quality ' + m.quality + '">' + m.quality + '</span>';
+  if (m.imdb) badges += '<span class="imdb">⭐ ' + m.imdb + '</span>';
+  const proxiedPoster = m.poster ? '/proxy-img?url=' + encodeURIComponent(m.poster) : '';
+  const imgHtml = proxiedPoster ? '<img src="'+proxiedPoster+'" loading="lazy" onerror="this.style.display=\'none\'">' : '';
+  d.innerHTML = '<div class="poster">'+badges+imgHtml+'</div><div class="t">'+m.name+'</div>';
+  d.onclick = ()=> playMeta(m.slug, m.url, m.name);
+  d.onkeydown = (e)=>{ if(e.key==='Enter'){ e.preventDefault(); playMeta(m.slug, m.url, m.name); } };
+  grid.appendChild(d);
+  if (append && i === 0) d.focus();
+}
+
+function loadCatalog(append){
+  if (loading) return;
+  loading = true;
+  if (!append) { currentPage = 1; grid.innerHTML = '<div class="loading">กำลังโหลด...</div>'; }
+  const params = new URLSearchParams();
+  params.set('cat', currentCat);
+  params.set('page', currentPage);
+  fetch('/api/catalog?' + params.toString())
+    .then(r => r.json())
+    .then(data => {
+      loading = false;
+      if (!append) grid.innerHTML = '';
+      if (!data.metas || !data.metas.length) {
+        grid.innerHTML = '<div class="loading">ไม่พบรายการ</div>';
+        return;
+      }
+      data.metas.forEach((m, i) => renderCard(m, append, i));
+      const old = document.getElementById('loadMore');
+      if (old) old.remove();
+      if (data.hasNext) {
+        const btn = document.createElement('button');
+        btn.id = 'loadMore'; btn.textContent = 'โหลดเพิ่มเติม'; btn.tabIndex = 0;
+        btn.onclick = () => { currentPage++; loadCatalog(true); };
+        grid.appendChild(btn);
+      }
+    })
+    .catch(e => {
+      loading = false;
+      grid.innerHTML = '<div class="loading">Error: ' + e.message + '</div>';
+    });
+}
+
+document.querySelectorAll('.cat-tab').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.cat-tab').forEach(x => x.classList.remove('active'));
+    btn.classList.add('active');
+    currentCat = btn.dataset.cat;
+    loadCatalog(false);
+  };
+});
+
+function goHome() {
+  player.style.display='none';
+  playerFrame.src = '';
+  document.body.classList.remove('is-fullscreen');
+  if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+  window.scrollTo({top:0, behavior:'instant'});
+}
+
+async function playMeta(slug, url, name){
+  pTitle.textContent = name || slug;
+  player.style.display = 'flex';
+  playerFrame.src = 'about:blank';
+  try {
+    const res = await fetch('/api/meta/' + encodeURIComponent(slug) + '?url=' + encodeURIComponent(url)).then(r => r.json());
+    if (!res.iframeSrc) {
+      pTitle.textContent = 'ไม่พบ iframe: ' + (res.error || '');
+      return;
+    }
+    playerFrame.src = res.iframeSrc;
+    pTitle.textContent = res.name || name;
+  } catch(e) {
+    pTitle.textContent = 'Error: ' + e.message;
+  }
+}
+
+btnHomePlay.onclick = ()=> goHome();
+
+loadCatalog(false);
+</script>
+</body>
+</html>
