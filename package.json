@@ -1,7 +1,7 @@
 {
-  "name": "037hddmovie-web",
+  "name": "moviesdoofree-web",
   "version": "1.0.0",
-  "description": "037HDDMovie Web TV Server (scraping + iframe player)",
+  "description": "MoviesDooFree Web TV Server",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
