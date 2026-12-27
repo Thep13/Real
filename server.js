@@ -205,7 +205,7 @@ app.get('/api/meta/:slug', async (req, res) => {
   }
 });
 
-// ---------------- Stream API (ดึง m3u8 จาก embed) ----------------
+// ---------------- Stream API (ดึง m3u8 จาก embed + API) ----------------
 app.get('/api/stream/:slug', async (req, res) => {
   try {
     const slug = req.params.slug;
@@ -216,7 +216,6 @@ app.get('/api/stream/:slug', async (req, res) => {
 
     if (!url) return res.json({ url: '', error: 'missing url param' });
 
-    // 1. fetch หน้า Detail
     const pageHtml = await fetchHtml(url);
     const $ = cheerio.load(pageHtml);
     let iframeSrc = $('.playback iframe, iframe.res-iframe').first().attr('src') || '';
@@ -224,7 +223,6 @@ app.get('/api/stream/:slug', async (req, res) => {
     if (iframeSrc.startsWith('//')) iframeSrc = 'https:' + iframeSrc;
     if (iframeSrc.startsWith('/')) iframeSrc = BASE_URL + iframeSrc;
 
-    // 2. decode base64 target
     let embedUrl = iframeSrc;
     try {
       const u = new URL(iframeSrc);
@@ -234,58 +232,55 @@ app.get('/api/stream/:slug', async (req, res) => {
       }
     } catch(_) {}
 
-    console.log('[stream] embedUrl=', embedUrl);
-
-    // 3. fetch embed HTML พร้อม Referer = 037-hddmovies
     const embedRes = await axios.get(embedUrl, {
       headers: {
-        'User-Agent': UA,
-        'Referer': BASE_URL + '/',
-        'Origin': BASE_URL,
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'th-TH,th;q=0.9,en;q=0.8'
+        'User-Agent': UA, 'Referer': BASE_URL + '/', 'Origin': BASE_URL,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
       },
       timeout: 20000, maxRedirects: 5, validateStatus: () => true,
       responseType: 'text'
     });
     let embedHtml = typeof embedRes.data === 'string' ? embedRes.data : JSON.stringify(embedRes.data);
-    console.log('[stream] embed status=', embedRes.status, 'len=', embedHtml.length);
 
-    // 4. หา m3u8 / hls_token / videoUrl
     const s = embedHtml.replace(/\\\//g, '/').replace(/\\u0026/g, '&').replace(/\\"/g, '"');
 
     let m3u8 = '';
     const m1 = s.match(/(https?:\/\/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?)/i);
     if (m1) m3u8 = m1[1];
 
-    let hlsToken = '';
-    const mt = s.match(/hls_token=([A-Za-z0-9_.\-]+)/);
-    if (mt) hlsToken = mt[1];
-
-    let videoUrl = '';
-    const mv = s.match(/["'](?:videoUrl|file|source|url)["']\s*:\s*["'](https?:[^"']+)["']/i);
-    if (mv) videoUrl = mv[1];
-
-    // API URLs ที่อาจให้ m3u8
-    const apiUrls = [];
-    const apiRe = /["'](https?:\/\/[^"']*(?:api|get|source|stream|play)[^"']*)["']/gi;
-    let am;
-    while ((am = apiRe.exec(s)) !== null) {
-      apiUrls.push(am[1]);
+    let code = '';
+    const mc = embedUrl.match(/\/(?:embed|play)\/([A-Za-z0-9_-]+)/);
+    if (mc) code = mc[1];
+    if (!code) {
+      const mc2 = s.match(/["']code["']\s*:\s*["']([A-Za-z0-9_-]+)["']/);
+      if (mc2) code = mc2[1];
     }
 
-    // ถ้าไม่เจอ m3u8 → ลอง fetch API ที่เจอ
-    if (!m3u8 && apiUrls.length) {
-      for (const apiUrl of apiUrls.slice(0, 5)) {
+    const apiUrls = [];
+    const apiRe = /["'](https?:\/\/[^"']*(?:api|get|source|stream|play|master|list)[^"']*)["']/gi;
+    let am;
+    while ((am = apiRe.exec(s)) !== null) apiUrls.push(am[1]);
+
+    const host = new URL(embedUrl).origin;
+    const tryApiUrls = [
+      host + '/legacy/leo/api.php?code=' + code,
+      host + '/legacy/leo/get-source.php?code=' + code,
+      host + '/legacy/leo/play.php?code=' + code,
+      host + '/api/source/' + code,
+      host + '/api/play/' + code,
+      host + '/api/get-source?code=' + code,
+      ...apiUrls
+    ].filter(Boolean);
+
+    if (!m3u8 && code) {
+      for (const apiUrl of tryApiUrls.slice(0, 10)) {
         try {
           const apiRes = await axios.get(apiUrl, {
             headers: {
-              'User-Agent': UA,
-              'Referer': embedUrl,
-              'Origin': new URL(embedUrl).origin,
+              'User-Agent': UA, 'Referer': embedUrl, 'Origin': host,
               'Accept': 'application/json, text/plain, */*'
             },
-            timeout: 15000, maxRedirects: 5, validateStatus: () => true
+            timeout: 12000, maxRedirects: 5, validateStatus: () => true
           });
           const apiText = typeof apiRes.data === 'string' ? apiRes.data : JSON.stringify(apiRes.data);
           const am2 = apiText.match(/(https?:\/\/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?)/i);
@@ -300,17 +295,14 @@ app.get('/api/stream/:slug', async (req, res) => {
       return res.json(result);
     }
 
-    // ไม่เจอ → debug
     return res.json({
       url: '',
       error: 'no m3u8 found',
       debug: {
-        embedUrl,
-        embedLen: embedHtml.length,
-        hasToken: !!hlsToken,
-        hasVideoUrl: !!videoUrl,
-        apiUrls: apiUrls.slice(0, 5),
-        preview: s.slice(0, 1500)
+        embedUrl, embedLen: embedHtml.length, code,
+        tryApiUrls: tryApiUrls.slice(0, 10),
+        apiUrls: apiUrls.slice(0, 10),
+        preview: s.slice(0, 2000)
       }
     });
   } catch (e) {
@@ -318,7 +310,7 @@ app.get('/api/stream/:slug', async (req, res) => {
   }
 });
 
-// ---------------- Proxy-Player (iframe embed) ----------------
+// ---------------- Proxy-Player (rewrite ครบ + patch script) ----------------
 app.get('/proxy-player', async (req, res) => {
   try {
     let target = req.query.url;
@@ -343,32 +335,98 @@ app.get('/proxy-player', async (req, res) => {
       return res.status(400).send('bad url: ' + e.message);
     }
 
-    console.log('[proxy-player] final=', finalTarget.slice(0,150));
+    const baseHost = new URL(finalTarget).origin;
 
     const r = await axios.get(finalTarget, {
       responseType: 'text',
       headers: {
-        'User-Agent': UA,
-        'Referer': ref,
-        'Origin': BASE_URL,
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'th-TH,th;q=0.9,en;q=0.8'
+        'User-Agent': UA, 'Referer': ref, 'Origin': BASE_URL,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
       },
       timeout: 20000, maxRedirects: 5, validateStatus: () => true
     });
 
     let html = typeof r.data === 'string' ? r.data : '';
-    console.log('[proxy-player] status=', r.status, 'len=', html.length);
 
+    // ลบ meta refresh
     html = html.replace(/<meta[^>]+http-equiv=["']?refresh["']?[^>]*>/gi, '');
 
-    const baseHost = new URL(finalTarget).origin;
-    html = html.replace(/(src|href)=["'](\/[^"']*)["']/gi, (m, attr, p) => {
-      return attr + '="' + baseHost + p + '"';
-    });
+    const toProxy = (u) => {
+      if (!u || u.startsWith('data:') || u.startsWith('blob:') || u.startsWith('javascript:') || u.startsWith('#')) return u;
+      let abs = u;
+      if (abs.startsWith('//')) abs = 'https:' + abs;
+      else if (abs.startsWith('/')) abs = baseHost + abs;
+      if (abs.startsWith('http')) {
+        if (/\.m3u8(\?|$)/i.test(abs)) {
+          return '/proxy?url=' + encodeURIComponent(abs) + '&ref=' + encodeURIComponent(ref);
+        }
+        return '/proxy-abs?url=' + encodeURIComponent(abs) + '&ref=' + encodeURIComponent(ref);
+      }
+      return u;
+    };
+
+    // rewrite src / href / action
+    html = html.replace(/(\s(?:src|href|action)=["'])([^"']+)(["'])/gi, (m, p1, u, p3) => p1 + toProxy(u) + p3);
+
+    // m3u8 URL ใน strings
     html = html.replace(/(https?:\/\/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?)/gi, (m) => {
       return '/proxy?url=' + encodeURIComponent(m) + '&ref=' + encodeURIComponent(ref);
     });
+
+    // patch script (rewrite fetch / XHR / setAttribute)
+    const patchScript = `
+<script>
+(function() {
+  var BASE_HOST = ${JSON.stringify(baseHost)};
+  var REF = ${JSON.stringify(ref)};
+  var PROXY_ABS = '/proxy-abs?url=';
+  var PROXY_M3U8 = '/proxy?url=';
+
+  function rewriteUrl(u) {
+    if (!u || typeof u !== 'string') return u;
+    if (u.startsWith('data:') || u.startsWith('blob:') || u.startsWith('javascript:')) return u;
+    if (u.startsWith('/proxy-abs') || u.startsWith('/proxy?') || u.startsWith('/proxy-player')) return u;
+    if (u.startsWith('//')) u = 'https:' + u;
+    if (u.startsWith('/')) u = BASE_HOST + u;
+    if (u.startsWith('http')) {
+      if (/\\.m3u8(\\?|$)/i.test(u)) {
+        return PROXY_M3U8 + encodeURIComponent(u) + '&ref=' + encodeURIComponent(REF);
+      }
+      return PROXY_ABS + encodeURIComponent(u) + '&ref=' + encodeURIComponent(REF);
+    }
+    return u;
+  }
+
+  var origFetch = window.fetch;
+  window.fetch = function(input, init) {
+    if (typeof input === 'string') input = rewriteUrl(input);
+    return origFetch.call(this, input, init);
+  };
+
+  var origOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function(method, url) {
+    if (typeof url === 'string') url = rewriteUrl(url);
+    return origOpen.apply(this, arguments);
+  };
+
+  var origSetAttr = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function(name, value) {
+    if ((name === 'src' || name === 'href') && typeof value === 'string') {
+      value = rewriteUrl(value);
+    }
+    return origSetAttr.call(this, name, value);
+  };
+})();
+</script>
+`;
+
+    if (/<head[^>]*>/i.test(html)) {
+      html = html.replace(/<head[^>]*>/i, (m) => m + patchScript);
+    } else {
+      html = patchScript + html;
+    }
+
+    html = html.replace(/<base[^>]*>/gi, '');
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -377,6 +435,55 @@ app.get('/proxy-player', async (req, res) => {
   } catch (e) {
     console.log('[proxy-player err]', e.message);
     res.status(500).send('player proxy error: ' + e.message);
+  }
+});
+
+// ---------------- Proxy-abs (proxy ทุก request + rewrite) ----------------
+app.get('/proxy-abs', async (req, res) => {
+  try {
+    const target = req.query.url;
+    const ref = req.query.ref || (BASE_URL + '/');
+    if (!target) return res.status(400).send('missing url');
+
+    let abs = target;
+    if (abs.startsWith('//')) abs = 'https:' + abs;
+    if (!abs.startsWith('http')) return res.status(400).send('invalid url');
+
+    const r = await axios.get(abs, {
+      responseType: 'arraybuffer',
+      headers: {
+        'User-Agent': UA, 'Referer': ref, 'Origin': BASE_URL,
+        'Accept': '*/*', 'Accept-Language': 'th-TH,th;q=0.9,en;q=0.8'
+      },
+      timeout: 20000, maxRedirects: 5, validateStatus: () => true
+    });
+
+    const ct = (r.headers['content-type'] || '').toLowerCase();
+    const buf = Buffer.from(r.data);
+
+    const isText = ct.includes('javascript') || ct.includes('text/css') || abs.match(/\.(js|css)(\?|$)/i);
+    if (isText) {
+      let text = buf.toString('utf8');
+      text = text.replace(/(https?:\/\/[^\s"'`<>\\]+)/g, (m) => {
+        if (m.includes('/proxy-abs') || m.includes('/proxy?') || m.includes('/proxy-player')) return m;
+        if (/\.(js|css|png|jpg|jpeg|gif|svg|webp|woff|woff2|ttf|eot|json|m3u8)(\?|$)/i.test(m) || m.includes('/api/')) {
+          if (/\.m3u8(\?|$)/i.test(m)) return '/proxy?url=' + encodeURIComponent(m) + '&ref=' + encodeURIComponent(ref);
+          return '/proxy-abs?url=' + encodeURIComponent(m) + '&ref=' + encodeURIComponent(ref);
+        }
+        return m;
+      });
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      return res.send(text);
+    }
+
+    res.setHeader('Content-Type', ct || 'application/octet-stream');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    return res.send(buf);
+  } catch (e) {
+    res.status(500).send('proxy-abs error: ' + e.message);
   }
 });
 
