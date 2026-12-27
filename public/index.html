@@ -35,17 +35,21 @@
   #loadMore{grid-column:1/-1;padding:12px;border-radius:10px;border:2px solid transparent;background:linear-gradient(135deg,#ff8fb1,#a78bfa);color:#1a1625;font-size:14px;font-weight:700;cursor:pointer;margin-top:10px;font-family:inherit}
   #loadMore:focus{outline:none;border-color:#fff}
   .loading{text-align:center;padding:40px;color:#8b7fa3}
+
   #player{position:fixed;inset:0;background:#000;display:none;flex-direction:column;z-index:999}
   #playerWrap{flex:1;background:#000;position:relative}
   #playerFrame{width:100%;height:100%;border:0;background:#000}
+  #video{width:100%;height:100%;background:#000;outline:none;object-fit:contain;display:none}
   #floatingBar{position:absolute;top:14px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;z-index:30;pointer-events:none}
   #floatingBar button{pointer-events:auto;background:rgba(0,0,0,.75);color:#fff;border:2px solid transparent;padding:10px 16px;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;backdrop-filter:blur(6px);font-family:inherit}
   #floatingBar button:focus{outline:none;border-color:#fff;background:#6c5ce7;box-shadow:0 0 0 4px rgba(108,92,231,.6);transform:scale(1.08)}
   #btnHomePlay{background:rgba(108,92,231,.9) !important}
   .pTitle{color:#fff;font-size:14px;font-weight:600;background:rgba(0,0,0,.65);padding:8px 14px;border-radius:10px;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
+  #status{position:absolute;top:70px;left:14px;background:rgba(0,0,0,.85);padding:10px 14px;border-radius:8px;font-size:13px;display:none;max-width:85%;z-index:20}
   body.is-fullscreen #floatingBar { display:none !important; }
   body.is-fullscreen{padding:0;overflow:hidden}
 </style>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17"></script>
 </head>
 <body>
 <h1>037HDDMovie TV</h1>
@@ -74,15 +78,20 @@
       <button id="btnHomePlay" tabindex="0">🏠 HOME</button>
     </div>
     <iframe id="playerFrame" allow="autoplay *; fullscreen *; picture-in-picture *" allowfullscreen></iframe>
+    <video id="video" controls playsinline preload="metadata" crossorigin="anonymous"></video>
+    <div id="status"></div>
   </div>
 </div>
 
 <script>
-let currentCat='/', currentPage=1, loading=false;
+let currentCat='/', currentPage=1, loading=false, hls=null;
 const grid=document.getElementById('grid'), player=document.getElementById('player'),
-      playerFrame=document.getElementById('playerFrame'),
+      playerFrame=document.getElementById('playerFrame'), video=document.getElementById('video'),
+      statusBox=document.getElementById('status'),
       pTitle=document.getElementById('pTitle'), qInput=document.getElementById('q'),
       btnHomePlay=document.getElementById('btnHomePlay');
+
+function showStatus(m){ if(!m){statusBox.style.display='none';return;} statusBox.textContent=m; statusBox.style.display='block'; }
 
 function renderCard(m, append, i){
   const d = document.createElement('div');
@@ -143,6 +152,9 @@ document.querySelectorAll('.cat-tab').forEach(btn => {
 function goHome() {
   player.style.display='none';
   playerFrame.src = 'about:blank';
+  video.style.display='none';
+  if(hls){ hls.destroy(); hls=null; }
+  video.removeAttribute('src');
   document.body.classList.remove('is-fullscreen');
   if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
   window.scrollTo({top:0, behavior:'instant'});
@@ -167,21 +179,47 @@ function doSearch() {
     });
 }
 
+// 🔧 playMeta: ใช้ iframe + proxy-player ก่อน ถ้าไม่ได้ค่อย fallback HLS
 async function playMeta(slug, url, name){
   pTitle.textContent = name || slug;
   player.style.display = 'flex';
   playerFrame.src = 'about:blank';
+  video.style.display = 'none';
+  showStatus('กำลังโหลด...');
   try {
     const res = await fetch('/api/meta/' + encodeURIComponent(slug) + '?url=' + encodeURIComponent(url)).then(r => r.json());
-    if (!res.iframeSrc) {
-      pTitle.textContent = 'ไม่พบ iframe: ' + (res.error || '');
+    if (res.error) { showStatus('Meta error: ' + res.error); return; }
+    if (!res.iframeSrc) { showStatus('ไม่พบ iframe'); return; }
+
+    // ลอง /api/stream ดึง m3u8 ก่อน
+    showStatus('กำลังดึง stream...');
+    const streamRes = await fetch('/api/stream/' + encodeURIComponent(slug) + '?url=' + encodeURIComponent(url)).then(r => r.json());
+    if (streamRes && streamRes.url) {
+      showStatus('กำลังเล่น (HLS)...');
+      playerFrame.style.display = 'none';
+      video.style.display = 'block';
+      const proxied = '/proxy?url=' + encodeURIComponent(streamRes.url) + '&ref=' + encodeURIComponent(streamRes.referer || '');
+      if (Hls.isSupported()) {
+        hls = new Hls({ xhrSetup: (xhr) => { xhr.withCredentials = false; } });
+        hls.loadSource(proxied); hls.attachMedia(video);
+        hls.on(Hls.Events.MANIFEST_PARSED, ()=>{ showStatus(''); video.play().catch(()=>{}); });
+        hls.on(Hls.Events.ERROR, (_, d)=>{ if(d.fatal) showStatus('HLS Error: '+d.details); });
+      } else {
+        video.src = proxied;
+        video.onloadedmetadata = ()=>{ showStatus(''); video.play().catch(()=>{}); };
+      }
       return;
     }
-    // 🔧 ใช้ /proxy-player แทน iframe ตรง
+
+    // fallback: ใช้ iframe ผ่าน proxy-player
+    showStatus('กำลังเล่น (iframe)...');
+    playerFrame.style.display = 'block';
+    video.style.display = 'none';
     playerFrame.src = '/proxy-player?url=' + encodeURIComponent(res.iframeSrc) + '&ref=' + encodeURIComponent(res.referer || url);
     pTitle.textContent = res.name || name;
+    setTimeout(()=>{ if(statusBox.style.display !== 'none') showStatus(''); }, 3000);
   } catch(e) {
-    pTitle.textContent = 'Error: ' + e.message;
+    showStatus('Error: ' + e.message);
   }
 }
 
