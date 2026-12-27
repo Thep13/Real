@@ -1,7 +1,7 @@
 {
-  "name": "reelshort-web",
+  "name": "037hddmovie-web",
   "version": "1.0.0",
-  "description": "ReelShort Web TV",
+  "description": "037HDDMovie Web TV Server (scraping + iframe player)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
