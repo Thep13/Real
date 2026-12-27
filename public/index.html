@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>037HDDMovie TV</title>
+<title>MoviesDooFree TV</title>
 <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
   *{box-sizing:border-box}
@@ -28,31 +28,27 @@
   .card img{width:100%;height:100%;object-fit:cover;display:block}
   .card .t{padding:10px 8px;font-size:12px;font-weight:600;text-align:center;line-height:1.35}
   .card .imdb{position:absolute;top:6px;left:6px;padding:3px 8px;border-radius:6px;font-size:10px;font-weight:700;color:#fff;background:rgba(0,0,0,.8);z-index:2}
-  .card .quality{position:absolute;top:6px;right:6px;padding:3px 8px;border-radius:6px;font-size:10px;font-weight:700;color:#fff;z-index:2}
-  .card .quality.HD{background:#e53935}
-  .card .quality.SUB{background:#2563EB}
-  .card .quality.ZOOM{background:#f39c12}
+  .card .quality{position:absolute;top:6px;right:6px;padding:3px 8px;border-radius:6px;font-size:10px;font-weight:700;color:#fff;background:#e53935;z-index:2}
   #loadMore{grid-column:1/-1;padding:12px;border-radius:10px;border:2px solid transparent;background:linear-gradient(135deg,#ff8fb1,#a78bfa);color:#1a1625;font-size:14px;font-weight:700;cursor:pointer;margin-top:10px;font-family:inherit}
   #loadMore:focus{outline:none;border-color:#fff}
   .loading{text-align:center;padding:40px;color:#8b7fa3}
 
   #player{position:fixed;inset:0;background:#000;display:none;flex-direction:column;z-index:999}
   #playerWrap{flex:1;background:#000;position:relative}
-  #playerFrame{width:100%;height:100%;border:0;background:#000}
-  #video{width:100%;height:100%;background:#000;outline:none;object-fit:contain;display:none}
+  #video{width:100%;height:100%;background:#000;outline:none;object-fit:contain}
   #floatingBar{position:absolute;top:14px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;z-index:30;pointer-events:none}
   #floatingBar button{pointer-events:auto;background:rgba(0,0,0,.75);color:#fff;border:2px solid transparent;padding:10px 16px;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;backdrop-filter:blur(6px);font-family:inherit}
   #floatingBar button:focus{outline:none;border-color:#fff;background:#6c5ce7;box-shadow:0 0 0 4px rgba(108,92,231,.6);transform:scale(1.08)}
   #btnHomePlay{background:rgba(108,92,231,.9) !important}
   .pTitle{color:#fff;font-size:14px;font-weight:600;background:rgba(0,0,0,.65);padding:8px 14px;border-radius:10px;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
   #status{position:absolute;top:70px;left:14px;background:rgba(0,0,0,.85);padding:10px 14px;border-radius:8px;font-size:13px;display:none;max-width:85%;z-index:20}
-  body.is-fullscreen #floatingBar { display:none !important; }
+  body.is-fullscreen #floatingBar, body.is-fullscreen #status { display:none !important; }
   body.is-fullscreen{padding:0;overflow:hidden}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17"></script>
 </head>
 <body>
-<h1>037HDDMovie TV</h1>
+<h1>MoviesDooFree TV</h1>
 <div class="topRow">
   <button class="top-btn" onclick="goHome()" tabindex="0">🏠 HOME</button>
   <div class="search">
@@ -62,12 +58,13 @@
 </div>
 <div id="catTabs">
   <button class="cat-tab active" data-cat="/" tabindex="0">หน้าแรก</button>
-  <button class="cat-tab" data-cat="/category/netflix/" tabindex="0">Netflix</button>
-  <button class="cat-tab" data-cat="/category/ดูซีรีย์/" tabindex="0">ซีรีย์ออนไลน์</button>
-  <button class="cat-tab" data-cat="/category/หนังใหม่-2026/" tabindex="0">หนังใหม่ 2026</button>
-  <button class="cat-tab" data-cat="/category/หนังไทย/" tabindex="0">หนังไทย</button>
-  <button class="cat-tab" data-cat="/category/ดูหนังหนังฝรั่ง/" tabindex="0">หนังฝรั่ง</button>
-  <button class="cat-tab" data-cat="/category/ดูหนัง-การ์ตูน/" tabindex="0">การ์ตูน</button>
+  <button class="cat-tab" data-cat="/category/บู๊/" tabindex="0">Action</button>
+  <button class="cat-tab" data-cat="/category/drama/" tabindex="0">Drama</button>
+  <button class="cat-tab" data-cat="/category/ผจญ/" tabindex="0">Adventure</button>
+  <button class="cat-tab" data-cat="/category/แอนนิเมชั่น/" tabindex="0">Animation</button>
+  <button class="cat-tab" data-cat="/category/ตลก/" tabindex="0">Comedy</button>
+  <button class="cat-tab" data-cat="/category/ระทึกขวัญ/" tabindex="0">Horror</button>
+  <button class="cat-tab" data-cat="/category/thriller-2/" tabindex="0">Thriller</button>
 </div>
 <div id="grid" class="grid"><div class="loading">กำลังโหลด...</div></div>
 
@@ -77,7 +74,6 @@
       <div class="pTitle" id="pTitle">กำลังเล่น</div>
       <button id="btnHomePlay" tabindex="0">🏠 HOME</button>
     </div>
-    <iframe id="playerFrame" allow="autoplay *; fullscreen *; picture-in-picture *" allowfullscreen></iframe>
     <video id="video" controls playsinline preload="metadata" crossorigin="anonymous"></video>
     <div id="status"></div>
   </div>
@@ -86,7 +82,7 @@
 <script>
 let currentCat='/', currentPage=1, loading=false, hls=null;
 const grid=document.getElementById('grid'), player=document.getElementById('player'),
-      playerFrame=document.getElementById('playerFrame'), video=document.getElementById('video'),
+      video=document.getElementById('video'),
       statusBox=document.getElementById('status'),
       pTitle=document.getElementById('pTitle'), qInput=document.getElementById('q'),
       btnHomePlay=document.getElementById('btnHomePlay');
@@ -97,7 +93,7 @@ function renderCard(m, append, i){
   const d = document.createElement('div');
   d.className = 'card'; d.tabIndex = 0;
   let badges = '';
-  if (m.quality) badges += '<span class="quality ' + m.quality + '">' + m.quality + '</span>';
+  if (m.quality) badges += '<span class="quality">' + m.quality + '</span>';
   if (m.imdb) badges += '<span class="imdb">⭐ ' + m.imdb + '</span>';
   const proxiedPoster = m.poster ? '/proxy-img?url=' + encodeURIComponent(m.poster) : '';
   const imgHtml = proxiedPoster ? '<img src="'+proxiedPoster+'" loading="lazy" onerror="this.style.display=\'none\'">' : '';
@@ -151,8 +147,6 @@ document.querySelectorAll('.cat-tab').forEach(btn => {
 
 function goHome() {
   player.style.display='none';
-  playerFrame.src = 'about:blank';
-  video.style.display='none';
   if(hls){ hls.destroy(); hls=null; }
   video.removeAttribute('src');
   document.body.classList.remove('is-fullscreen');
@@ -182,40 +176,23 @@ function doSearch() {
 async function playMeta(slug, url, name){
   pTitle.textContent = name || slug;
   player.style.display = 'flex';
-  playerFrame.src = 'about:blank';
-  video.style.display = 'none';
-  showStatus('กำลังโหลด...');
+  showStatus('กำลังดึง stream...');
   try {
-    // ลอง /api/stream ดึง m3u8 ก่อน
     const streamRes = await fetch('/api/stream/' + encodeURIComponent(slug) + '?url=' + encodeURIComponent(url)).then(r => r.json());
-    if (streamRes && streamRes.url) {
-      showStatus('กำลังเล่น (HLS)...');
-      playerFrame.style.display = 'none';
-      video.style.display = 'block';
-      const proxied = '/proxy?url=' + encodeURIComponent(streamRes.url) + '&ref=' + encodeURIComponent(streamRes.referer || '');
-      if (Hls.isSupported()) {
-        hls = new Hls({ xhrSetup: (xhr) => { xhr.withCredentials = false; } });
-        hls.loadSource(proxied); hls.attachMedia(video);
-        hls.on(Hls.Events.MANIFEST_PARSED, ()=>{ showStatus(''); video.play().catch(()=>{}); });
-        hls.on(Hls.Events.ERROR, (_, d)=>{ if(d.fatal) showStatus('HLS Error: '+d.details); });
-      } else {
-        video.src = proxied;
-        video.onloadedmetadata = ()=>{ showStatus(''); video.play().catch(()=>{}); };
-      }
+    if (!streamRes || !streamRes.url) {
+      showStatus('ดึง stream ไม่ได้: ' + (streamRes.error || ''));
       return;
     }
-
-    // fallback: iframe ผ่าน proxy-player
-    showStatus('กำลังเล่น (iframe)...');
-    const metaRes = await fetch('/api/meta/' + encodeURIComponent(slug) + '?url=' + encodeURIComponent(url)).then(r => r.json());
-    if (metaRes && metaRes.iframeSrc) {
-      playerFrame.style.display = 'block';
-      video.style.display = 'none';
-      playerFrame.src = '/proxy-player?url=' + encodeURIComponent(metaRes.iframeSrc) + '&ref=' + encodeURIComponent(metaRes.referer || url);
-      pTitle.textContent = metaRes.name || name;
-      setTimeout(()=>{ if(statusBox.style.display !== 'none') showStatus(''); }, 3000);
+    showStatus('กำลังเล่น...');
+    const proxied = '/proxy?url=' + encodeURIComponent(streamRes.url) + '&ref=' + encodeURIComponent(streamRes.referer || '');
+    if (Hls.isSupported()) {
+      hls = new Hls({ xhrSetup: (xhr) => { xhr.withCredentials = false; } });
+      hls.loadSource(proxied); hls.attachMedia(video);
+      hls.on(Hls.Events.MANIFEST_PARSED, ()=>{ showStatus(''); video.play().catch(()=>{}); });
+      hls.on(Hls.Events.ERROR, (_, d)=>{ if(d.fatal) showStatus('HLS Error: '+d.details); });
     } else {
-      showStatus('ไม่พบ stream / iframe');
+      video.src = proxied;
+      video.onloadedmetadata = ()=>{ showStatus(''); video.play().catch(()=>{}); };
     }
   } catch(e) {
     showStatus('Error: ' + e.message);
