@@ -35,8 +35,6 @@
   #loadMore{grid-column:1/-1;padding:12px;border-radius:10px;border:2px solid transparent;background:linear-gradient(135deg,#ff8fb1,#a78bfa);color:#1a1625;font-size:14px;font-weight:700;cursor:pointer;margin-top:10px;font-family:inherit}
   #loadMore:focus{outline:none;border-color:#fff}
   .loading{text-align:center;padding:40px;color:#8b7fa3}
-
-  /* Player */
   #player{position:fixed;inset:0;background:#000;display:none;flex-direction:column;z-index:999}
   #playerWrap{flex:1;background:#000;position:relative}
   #playerFrame{width:100%;height:100%;border:0;background:#000}
@@ -53,7 +51,6 @@
 <h1>037HDDMovie TV</h1>
 <div class="topRow">
   <button class="top-btn" onclick="goHome()" tabindex="0">🏠 HOME</button>
-  <button class="top-btn" onclick="openHistory()" tabindex="0">📜 ประวัติการดู</button>
   <div class="search">
     <input id="q" placeholder="ค้นหาหนัง..." tabindex="0" />
     <button onclick="doSearch()" tabindex="0">ค้นหา</button>
@@ -145,10 +142,29 @@ document.querySelectorAll('.cat-tab').forEach(btn => {
 
 function goHome() {
   player.style.display='none';
-  playerFrame.src = '';
+  playerFrame.src = 'about:blank';
   document.body.classList.remove('is-fullscreen');
   if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
   window.scrollTo({top:0, behavior:'instant'});
+}
+
+function doSearch() {
+  const q = qInput.value.trim();
+  if (!q) return;
+  grid.innerHTML = '<div class="loading">กำลังค้นหา...</div>';
+  fetch('/api/search?q=' + encodeURIComponent(q))
+    .then(r => r.json())
+    .then(data => {
+      grid.innerHTML = '';
+      if (!data.metas || !data.metas.length) {
+        grid.innerHTML = '<div class="loading">ไม่พบรายการ</div>';
+        return;
+      }
+      data.metas.forEach((m, i) => renderCard(m, false, i));
+    })
+    .catch(e => {
+      grid.innerHTML = '<div class="loading">Error: ' + e.message + '</div>';
+    });
 }
 
 async function playMeta(slug, url, name){
@@ -161,7 +177,8 @@ async function playMeta(slug, url, name){
       pTitle.textContent = 'ไม่พบ iframe: ' + (res.error || '');
       return;
     }
-    playerFrame.src = res.iframeSrc;
+    // 🔧 ใช้ /proxy-player แทน iframe ตรง
+    playerFrame.src = '/proxy-player?url=' + encodeURIComponent(res.iframeSrc) + '&ref=' + encodeURIComponent(res.referer || url);
     pTitle.textContent = res.name || name;
   } catch(e) {
     pTitle.textContent = 'Error: ' + e.message;
