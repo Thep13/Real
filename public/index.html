@@ -134,11 +134,14 @@ function showStatus(m){ if(!m){statusBox.style.display='none';return;} statusBox
 history.pushState({page: 'home'}, '', '#home');
 window.addEventListener('popstate', (e)=>{
   const state = e.state || {};
-  if (state.page === 'player') {
+  const isPlayerOpen = player.style.display === 'flex';
+  // 🔧 ถ้า player เปิดอยู่ → goHome() (ไม่ว่า state จะเป็นอะไร)
+  if (isPlayerOpen || state.page === 'player') {
     goHome();
-  } else {
-    history.pushState({page: 'home'}, '', '#home');
+    return;
   }
+  // 🔧 ถ้าอยู่หน้า home → trap กลับ
+  history.pushState({page: 'home'}, '', '#home');
 });
 
 // ---------------- History (ประวัติการดู) ----------------
@@ -342,6 +345,10 @@ async function playMeta(slug, url, name, poster, resumeSec){
   pTitle.textContent = currentName;
   player.style.display = 'flex';
   history.pushState({page: 'player'}, '', '#player');
+
+  // 🔧 เรียก fullscreen ทันที (user gesture) — ก่อน await
+  autoFullscreen();
+
   showStatus('กำลังดึง stream...');
   try {
     const streamRes = await fetch('/api/stream/' + encodeURIComponent(slug) + '?url=' + encodeURIComponent(url)).then(r => r.json());
@@ -360,7 +367,7 @@ async function playMeta(slug, url, name, poster, resumeSec){
       }
       showStatus('');
       try { await video.play(); } catch(_) {}
-      await autoFullscreen();
+      // 🔧 ไม่เรียก autoFullscreen() ที่นี่แล้ว — เรียกไปแล้วตอนต้น
       setTimeout(()=>{ try{video.focus();}catch(_){} }, 300);
     };
 
