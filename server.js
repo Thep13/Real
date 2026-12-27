@@ -55,13 +55,13 @@ async function fetchHtml(url){
 // ---------------- Diag ----------------
 app.get('/api/diag', async (req, res) => {
   const results = [];
-  for (const path of ['/', '/category/หนังใหม่-2026/']) {
+  for (const p of ['/', '/category/หนังใหม่-2026/']) {
     try {
       const start = Date.now();
-      const html = await fetchHtml(BASE_URL + path);
+      const html = await fetchHtml(BASE_URL + p);
       const $ = cheerio.load(html);
       results.push({
-        path,
+        path: p,
         ms: Date.now() - start,
         length: html.length,
         title: $('title').text().slice(0, 80),
@@ -69,7 +69,7 @@ app.get('/api/diag', async (req, res) => {
         isCloudflare: html.includes('Just a moment') || html.includes('cf-browser-verification')
       });
     } catch (e) {
-      results.push({ path, error: e.message });
+      results.push({ path: p, error: e.message });
     }
   }
   res.json(results);
@@ -161,14 +161,7 @@ app.get('/api/catalog', async (req, res) => {
       const small = $el.find('.film-poster small').text().trim();
       if (small) imdb = small.replace('IMDb:', '').trim();
 
-      metas.push({
-        slug: slug,
-        url: href,
-        name: name,
-        poster: poster,
-        quality: quality,
-        imdb: imdb
-      });
+      metas.push({ slug, url: href, name, poster, quality, imdb });
     });
 
     const hasNext = $('a.next.page-numbers, a.page-numbers[rel="next"]').length > 0;
@@ -193,33 +186,209 @@ app.get('/api/meta/:slug', async (req, res) => {
     const html = await fetchHtml(pageUrl);
     const $ = cheerio.load(html);
 
-    // หา iframe player
     const iframe = $('.playback iframe, iframe.res-iframe').first();
     let iframeSrc = iframe.attr('src') || '';
     if (iframeSrc.startsWith('//')) iframeSrc = 'https:' + iframeSrc;
     if (iframeSrc.startsWith('/')) iframeSrc = BASE_URL + iframeSrc;
 
-    // title, poster, imdb
     const title = $('h1').first().text().trim() || slug;
     const poster = $('.small-poster').first().attr('src') || $('.watch-title img').first().attr('src') || '';
     const imdb = $('.film-info p:contains("IMDb")').text().replace('IMDb', '').trim();
 
     const result = {
-      slug: slug,
-      name: title,
-      poster: poster,
-      imdb: imdb,
-      iframeSrc: iframeSrc,
-      referer: pageUrl
+      slug, name: title, poster, imdb,
+      iframeSrc, referer: pageUrl
     };
-    if (iframeSrc) setCache(cacheKey, result, 2 * 60 * 1000); // cache สั้น (token หมดอายุ)
+    if (iframeSrc) setCache(cacheKey, result, 2 * 60 * 1000);
     res.json(result);
   } catch (e) {
     res.json({ error: e.message });
   }
 });
 
-// ---------------- Serve Web UI ----------------
+// ---------------- Player Proxy (iframe embed) ----------------
+app.get('/proxy-player', async (req, res) => {
+  try {
+    const target = req.query.url;
+    const ref = req.query.ref || (BASE_URL + '/');
+    if (!target) return res.status(400).send('missing url');
+
+    let finalTarget = target;
+
+    // 🔧 ถ้าเป็น URL ของ 037-hddmovies (streamhls_ticket) → decode target base64
+    try {
+      const u = new URL(target);
+      if (u.searchParams.get('streamhls_ticket') === '1') {
+        const b64 = u.searchParams.get('target');
+        if (b64) {
+          const decoded = Buffer.from(b64, 'base64').toString('utf8');
+          if (decoded.startsWith('http')) finalTarget = decoded;
+        }
+      }
+    } catch(_) {}
+
+    const r = await axios.get(finalTarget, {
+      responseType: 'text',
+      headers: {
+        'User-Agent': UA,
+        'Referer': ref,
+        'Origin': BASE_URL,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'th-TH,th;q=0.9,en;q=0.8'
+      },
+      timeout: 20000,
+      maxRedirects: 5,
+      validateStatus: () => true
+    });
+
+    let html = typeof r.data === 'string' ? r.data : '';
+
+    // ลบ meta refresh
+    html = html.replace(/<meta[^>]+http-equiv=["']?refresh["']?[^>]*>/gi, '');
+
+    const baseHost = new URL(finalTarget).origin;
+
+    // rewrite m3u8 URL → /proxy
+    html = html.replace(/(https?:\/\/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?)/gi, (m) => {
+      return '/proxy?url=' + encodeURIComponent(m) + '&ref=' + encodeURIComponent(ref);
+    });
+
+    // rewrite relative src/href → absolute ไป host ต้นทาง
+    html = html.replace(/(src|href)=["'](\/[^"']*)["']/gi, (m, attr, p) => {
+      return attr + '="' + baseHost + p + '"';
+    });
+
+    // ใส่ base + referrer
+    html = html.replace(/<head([^>]*)>/i, '<head$1><base href="' + baseHost + '/"><meta name="referrer" content="origin">');
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-cache');
+    return res.send(html);
+  } catch (e) {
+    res.status(500).send('player proxy error: ' + e.message);
+  }
+});
+
+// ---------------- Proxy (m3u8/ts/mp4) ----------------
+app.get('/proxy', async (req, res) => {
+  try {
+    const target = req.query.url;
+    const ref = req.query.ref || (BASE_URL + '/');
+    if (!target) return res.status(400).send('missing url');
+
+    const headers = {
+      'User-Agent': UA,
+      'Referer': ref,
+      'Origin': BASE_URL,
+      'Accept': '*/*',
+      'Accept-Language': 'th-TH,th;q=0.9,en;q=0.8',
+      'Cookie': cookieJar
+    };
+    if (req.headers.range) headers['Range'] = req.headers.range;
+
+    const r = await axios.get(target, {
+      responseType: 'stream',
+      headers: headers,
+      timeout: 30000,
+      maxRedirects: 5,
+      validateStatus: () => true
+    });
+
+    const ct = (r.headers['content-type'] || '').toLowerCase();
+    const isM3u8 = target.includes('.m3u8') || ct.includes('mpegurl') || ct.includes('m3u8');
+
+    if (isM3u8) {
+      const chunks = [];
+      for await (const c of r.data) chunks.push(c);
+      const text = Buffer.concat(chunks).toString('utf8');
+      const base = new URL(target);
+      const rewrite = (line) => {
+        line = line.trim();
+        if (!line) return line;
+        if (line.startsWith('#EXT-X-KEY') || line.startsWith('#EXT-X-MAP')) {
+          return line.replace(/URI="([^"]+)"/g, (_, u) => {
+            const abs = new URL(u, base).toString();
+            return 'URI="/proxy?url=' + encodeURIComponent(abs) + '&ref=' + encodeURIComponent(ref) + '"';
+          });
+        }
+        if (line.startsWith('#')) return line;
+        const abs = new URL(line, base).toString();
+        return '/proxy?url=' + encodeURIComponent(abs) + '&ref=' + encodeURIComponent(ref);
+      };
+      const rewritten = text.split('\n').map(rewrite).join('\n');
+      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'no-cache');
+      return res.send(rewritten);
+    }
+
+    let outCt = ct;
+    if (!outCt || outCt.includes('octet-stream') || outCt.includes('binary')) {
+      if (target.includes('.mp4')) outCt = 'video/mp4';
+      else if (target.includes('.webm')) outCt = 'video/webm';
+      else if (target.includes('.ts')) outCt = 'video/mp2t';
+      else outCt = 'video/mp4';
+    }
+
+    res.status(r.status === 206 ? 206 : 200);
+    res.setHeader('Content-Type', outCt);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    if (r.headers['content-length']) res.setHeader('Content-Length', r.headers['content-length']);
+    if (r.headers['content-range']) res.setHeader('Content-Range', r.headers['content-range']);
+
+    r.data.pipe(res);
+  } catch (e) {
+    res.status(500).send('proxy error: ' + e.message);
+  }
+});
+
+// ---------------- Search API ----------------
+app.get('/api/search', async (req, res) => {
+  try {
+    const q = (req.query.q || '').trim();
+    if (!q) return res.json({ metas: [] });
+    const cacheKey = 'search:' + q;
+    const cached = getCache(cacheKey);
+    if (cached) return res.json(cached);
+
+    const html = await fetchHtml(BASE_URL + '/?s=' + encodeURIComponent(q));
+    const $ = cheerio.load(html);
+    const metas = [];
+    const seen = new Set();
+
+    $('article.film-card').each((_, el) => {
+      const $el = $(el);
+      const a = $el.find('a').first();
+      const href = a.attr('href');
+      if (!href) return;
+      const slug = href.split('/').filter(Boolean).pop();
+      if (!slug || seen.has(slug)) return;
+      seen.add(slug);
+
+      const imgTag = $el.find('.film-poster img').first();
+      let poster = imgTag.attr('src') || '';
+      if (poster.startsWith('/')) poster = BASE_URL + poster;
+      const name = $el.find('strong').text().trim() || imgTag.attr('alt') || slug;
+      const quality = $el.find('.ribbon').text().trim();
+      let imdb = '';
+      const small = $el.find('.film-poster small').text().trim();
+      if (small) imdb = small.replace('IMDb:', '').trim();
+
+      metas.push({ slug, url: href, name, poster, quality, imdb });
+    });
+
+    const result = { metas };
+    setCache(cacheKey, result);
+    res.json(result);
+  } catch (e) {
+    res.json({ metas: [], error: e.message });
+  }
+});
+
+// ---------------- Web UI ----------------
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
