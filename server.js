@@ -169,7 +169,7 @@ app.get('/api/catalog', async (req, res) => {
   }
 });
 
-// ---------------- Meta API (ใช้ url จาก client) ----------------
+// ---------------- Meta API ----------------
 app.get('/api/meta/:slug', async (req, res) => {
   try {
     const slug = req.params.slug;
@@ -205,6 +205,119 @@ app.get('/api/meta/:slug', async (req, res) => {
   }
 });
 
+// ---------------- Stream API (ดึง m3u8 จาก embed) ----------------
+app.get('/api/stream/:slug', async (req, res) => {
+  try {
+    const slug = req.params.slug;
+    const url = req.query.url;
+    const cacheKey = 'stream:' + slug;
+    const cached = getCache(cacheKey);
+    if (cached) return res.json(cached);
+
+    if (!url) return res.json({ url: '', error: 'missing url param' });
+
+    // 1. fetch หน้า Detail
+    const pageHtml = await fetchHtml(url);
+    const $ = cheerio.load(pageHtml);
+    let iframeSrc = $('.playback iframe, iframe.res-iframe').first().attr('src') || '';
+    if (!iframeSrc) return res.json({ url: '', error: 'no iframe' });
+    if (iframeSrc.startsWith('//')) iframeSrc = 'https:' + iframeSrc;
+    if (iframeSrc.startsWith('/')) iframeSrc = BASE_URL + iframeSrc;
+
+    // 2. decode base64 target
+    let embedUrl = iframeSrc;
+    try {
+      const u = new URL(iframeSrc);
+      if (u.searchParams.get('streamhls_ticket') === '1') {
+        const b64 = u.searchParams.get('target');
+        if (b64) embedUrl = Buffer.from(b64, 'base64').toString('utf8');
+      }
+    } catch(_) {}
+
+    console.log('[stream] embedUrl=', embedUrl);
+
+    // 3. fetch embed HTML พร้อม Referer = 037-hddmovies
+    const embedRes = await axios.get(embedUrl, {
+      headers: {
+        'User-Agent': UA,
+        'Referer': BASE_URL + '/',
+        'Origin': BASE_URL,
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'th-TH,th;q=0.9,en;q=0.8'
+      },
+      timeout: 20000, maxRedirects: 5, validateStatus: () => true,
+      responseType: 'text'
+    });
+    let embedHtml = typeof embedRes.data === 'string' ? embedRes.data : JSON.stringify(embedRes.data);
+    console.log('[stream] embed status=', embedRes.status, 'len=', embedHtml.length);
+
+    // 4. หา m3u8 / hls_token / videoUrl
+    const s = embedHtml.replace(/\\\//g, '/').replace(/\\u0026/g, '&').replace(/\\"/g, '"');
+
+    let m3u8 = '';
+    const m1 = s.match(/(https?:\/\/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?)/i);
+    if (m1) m3u8 = m1[1];
+
+    let hlsToken = '';
+    const mt = s.match(/hls_token=([A-Za-z0-9_.\-]+)/);
+    if (mt) hlsToken = mt[1];
+
+    let videoUrl = '';
+    const mv = s.match(/["'](?:videoUrl|file|source|url)["']\s*:\s*["'](https?:[^"']+)["']/i);
+    if (mv) videoUrl = mv[1];
+
+    // API URLs ที่อาจให้ m3u8
+    const apiUrls = [];
+    const apiRe = /["'](https?:\/\/[^"']*(?:api|get|source|stream|play)[^"']*)["']/gi;
+    let am;
+    while ((am = apiRe.exec(s)) !== null) {
+      apiUrls.push(am[1]);
+    }
+
+    // ถ้าไม่เจอ m3u8 → ลอง fetch API ที่เจอ
+    if (!m3u8 && apiUrls.length) {
+      for (const apiUrl of apiUrls.slice(0, 5)) {
+        try {
+          const apiRes = await axios.get(apiUrl, {
+            headers: {
+              'User-Agent': UA,
+              'Referer': embedUrl,
+              'Origin': new URL(embedUrl).origin,
+              'Accept': 'application/json, text/plain, */*'
+            },
+            timeout: 15000, maxRedirects: 5, validateStatus: () => true
+          });
+          const apiText = typeof apiRes.data === 'string' ? apiRes.data : JSON.stringify(apiRes.data);
+          const am2 = apiText.match(/(https?:\/\/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?)/i);
+          if (am2) { m3u8 = am2[1]; break; }
+        } catch(_) {}
+      }
+    }
+
+    if (m3u8) {
+      const result = { url: m3u8, referer: embedUrl };
+      setCache(cacheKey, result, 2 * 60 * 1000);
+      return res.json(result);
+    }
+
+    // ไม่เจอ → debug
+    return res.json({
+      url: '',
+      error: 'no m3u8 found',
+      debug: {
+        embedUrl,
+        embedLen: embedHtml.length,
+        hasToken: !!hlsToken,
+        hasVideoUrl: !!videoUrl,
+        apiUrls: apiUrls.slice(0, 5),
+        preview: s.slice(0, 1500)
+      }
+    });
+  } catch (e) {
+    res.json({ url: '', error: e.message });
+  }
+});
+
 // ---------------- Proxy-Player (iframe embed) ----------------
 app.get('/proxy-player', async (req, res) => {
   try {
@@ -212,7 +325,6 @@ app.get('/proxy-player', async (req, res) => {
     const ref = req.query.ref || (BASE_URL + '/');
     if (!target) return res.status(400).send('missing url');
 
-    // normalize
     if (target.startsWith('//')) target = 'https:' + target;
     if (target.startsWith('/')) target = BASE_URL + target;
     if (!target.startsWith('http')) return res.status(400).send('invalid url');
@@ -231,7 +343,7 @@ app.get('/proxy-player', async (req, res) => {
       return res.status(400).send('bad url: ' + e.message);
     }
 
-    console.log('[proxy-player] target=', target.slice(0,150), 'final=', finalTarget.slice(0,150));
+    console.log('[proxy-player] final=', finalTarget.slice(0,150));
 
     const r = await axios.get(finalTarget, {
       responseType: 'text',
@@ -248,17 +360,12 @@ app.get('/proxy-player', async (req, res) => {
     let html = typeof r.data === 'string' ? r.data : '';
     console.log('[proxy-player] status=', r.status, 'len=', html.length);
 
-    // ลบ meta refresh
     html = html.replace(/<meta[^>]+http-equiv=["']?refresh["']?[^>]*>/gi, '');
 
     const baseHost = new URL(finalTarget).origin;
-
-    // rewrite relative src/href → host ต้นทาง
     html = html.replace(/(src|href)=["'](\/[^"']*)["']/gi, (m, attr, p) => {
       return attr + '="' + baseHost + p + '"';
     });
-
-    // rewrite m3u8 → /proxy
     html = html.replace(/(https?:\/\/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?)/gi, (m) => {
       return '/proxy?url=' + encodeURIComponent(m) + '&ref=' + encodeURIComponent(ref);
     });
@@ -273,69 +380,7 @@ app.get('/proxy-player', async (req, res) => {
   }
 });
 
-// ---------------- Stream API (ดึง m3u8 จาก embed) ----------------
-app.get('/api/stream/:slug', async (req, res) => {
-  try {
-    const slug = req.params.slug;
-    const url = req.query.url;
-    const cacheKey = 'stream:' + slug;
-    const cached = getCache(cacheKey);
-    if (cached) return res.json(cached);
-
-    if (!url) return res.json({ url: '', error: 'missing url param' });
-
-    const pageHtml = await fetchHtml(url);
-    const $ = cheerio.load(pageHtml);
-    let iframeSrc = $('.playback iframe, iframe.res-iframe').first().attr('src') || '';
-    if (!iframeSrc) return res.json({ url: '', error: 'no iframe' });
-
-    if (iframeSrc.startsWith('//')) iframeSrc = 'https:' + iframeSrc;
-    if (iframeSrc.startsWith('/')) iframeSrc = BASE_URL + iframeSrc;
-
-    // decode base64 target
-    let embedUrl = iframeSrc;
-    try {
-      const u = new URL(iframeSrc);
-      if (u.searchParams.get('streamhls_ticket') === '1') {
-        const b64 = u.searchParams.get('target');
-        if (b64) embedUrl = Buffer.from(b64, 'base64').toString('utf8');
-      }
-    } catch(_) {}
-
-    // fetch embed HTML
-    const embedHtml = await axios.get(embedUrl, {
-      headers: {
-        'User-Agent': UA,
-        'Referer': BASE_URL + '/',
-        'Origin': BASE_URL
-      },
-      timeout: 20000, maxRedirects: 5, validateStatus: () => true,
-      responseType: 'text'
-    }).then(r => r.data).catch(()=> '');
-
-    // find m3u8/mp4
-    const s = (embedHtml || '').replace(/\\\//g, '/').replace(/\\u0026/g, '&').replace(/\\"/g, '"');
-    const pats = [
-      /(https?:\/\/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?)/i,
-      /(https?:\/\/[^\s"'<>]+\.mp4(?:\?[^\s"'<>]*)?)/i
-    ];
-    let finalUrl = '';
-    for (const p of pats) {
-      const m = s.match(p);
-      if (m && m[1]) { finalUrl = m[1]; break; }
-    }
-
-    if (!finalUrl) return res.json({ url: '', error: 'no m3u8 in embed', embedPreview: s.slice(0, 500) });
-
-    const result = { url: finalUrl, referer: BASE_URL + '/' };
-    setCache(cacheKey, result, 2 * 60 * 1000);
-    res.json(result);
-  } catch (e) {
-    res.json({ url: '', error: e.message });
-  }
-});
-
-// ---------------- Proxy (m3u8/ts/mp4) ----------------
+// ---------------- Proxy (m3u8/ts/mp4 + Range) ----------------
 app.get('/proxy', async (req, res) => {
   try {
     const target = req.query.url;
