@@ -130,7 +130,18 @@ const grid=document.getElementById('grid'), player=document.getElementById('play
 
 function showStatus(m){ if(!m){statusBox.style.display='none';return;} statusBox.textContent=m; statusBox.style.display='block'; }
 
-// ---------------- History ----------------
+// ---------------- History trap ----------------
+history.pushState({page: 'home'}, '', '#home');
+window.addEventListener('popstate', (e)=>{
+  const state = e.state || {};
+  if (state.page === 'player') {
+    goHome();
+  } else {
+    history.pushState({page: 'home'}, '', '#home');
+  }
+});
+
+// ---------------- History (ประวัติการดู) ----------------
 const HIST_KEY = 'moviesdoofree_history_v1';
 function getHistory(){ try { return JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); } catch(_) { return []; } }
 function saveHistory(list){ try { localStorage.setItem(HIST_KEY, JSON.stringify(list)); } catch(_) {} }
@@ -228,9 +239,9 @@ async function autoFullscreen(){
 }
 function exitFullscreen(){
   if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
-  if(screen.orientation && screen.orientation.unlock) {
-    try { screen.orientation.unlock(); } catch(_) {}
-  }
+  if(document.webkitFullscreenElement) document.webkitExitFullscreen && document.webkitExitFullscreen();
+  if(video && video.webkitDisplayingFullscreen){ try { video.webkitExitFullscreen(); } catch(_) {} }
+  if(screen.orientation && screen.orientation.unlock){ try { screen.orientation.unlock(); } catch(_) {} }
   document.body.classList.remove('is-fullscreen');
 }
 
@@ -291,21 +302,15 @@ document.querySelectorAll('.cat-tab').forEach(btn => {
   };
 });
 
-// 🔧 goHome — Force exit fullscreen + orientation unlock
 function goHome() {
   try { video.pause(); } catch(_) {}
   updateHistoryTime();
-  if (document.fullscreenElement) {
-    document.exitFullscreen().catch(()=>{});
-  }
-  if (screen.orientation && screen.orientation.unlock) {
-    try { screen.orientation.unlock(); } catch(_) {}
-  }
-  document.body.classList.remove('is-fullscreen');
+  exitFullscreen();
   player.style.display='none';
   if(hls){ hls.destroy(); hls=null; }
   video.removeAttribute('src');
   closeHistory();
+  history.replaceState({page: 'home'}, '', '#home');
   setTimeout(()=>{
     window.scrollTo({top:0, behavior:'instant'});
     const firstCard = lastFocusedCard || grid.querySelector('.card');
@@ -336,6 +341,7 @@ async function playMeta(slug, url, name, poster, resumeSec){
   currentSlug = slug; currentName = name || slug; currentPoster = poster || ''; currentUrl = url || '';
   pTitle.textContent = currentName;
   player.style.display = 'flex';
+  history.pushState({page: 'player'}, '', '#player');
   showStatus('กำลังดึง stream...');
   try {
     const streamRes = await fetch('/api/stream/' + encodeURIComponent(slug) + '?url=' + encodeURIComponent(url)).then(r => r.json());
@@ -374,20 +380,11 @@ async function playMeta(slug, url, name, poster, resumeSec){
 
 btnHomePlay.onclick = ()=> goHome();
 
-// 🔧 TV Remote — Back ตอน fullscreen → exit + goHome
 document.addEventListener('keydown', (e)=>{
   if(e.key==='Home' || e.keyCode===3){ e.preventDefault(); goHome(); return; }
   if(e.key==='Escape' || e.key==='GoBack' || e.key==='Backspace' || e.keyCode===4){
     if(historyModal.style.display==='flex'){ e.preventDefault(); closeHistory(); return; }
-    // 🔧 ตอน fullscreen → exit fullscreen + goHome (รอ 100ms)
-    if(document.fullscreenElement){
-      e.preventDefault();
-      exitFullscreen();
-      setTimeout(()=> goHome(), 100);
-      return;
-    }
-    // 🔧 ตอน player (ไม่ fullscreen) → goHome
-    if(player.style.display==='flex'){ e.preventDefault(); goHome(); return; }
+    return;
   }
   if(e.key==='MediaPlayPause'){ e.preventDefault(); if(video.paused) video.play(); else video.pause(); return; }
   if(e.key==='MediaRewind'){ e.preventDefault(); video.currentTime = Math.max(0, video.currentTime - 10); return; }
