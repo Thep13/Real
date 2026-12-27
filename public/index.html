@@ -36,7 +36,6 @@
   #loadMore:focus{outline:none;border-color:#fff;box-shadow:0 0 0 4px rgba(255,143,177,.5)}
   .loading{text-align:center;padding:40px;color:#8b7fa3}
 
-  /* History modal */
   #historyModal{position:fixed;inset:0;background:rgba(10,5,20,.96);display:none;z-index:2000;flex-direction:column;padding:14px;overflow-y:auto}
   .hist-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:10px;flex-wrap:wrap}
   .hist-head h2{margin:0;font-size:20px;color:#fff}
@@ -56,7 +55,6 @@
   .hist-prog > div{height:100%;background:linear-gradient(90deg,#ff8fb1,#a78bfa)}
   .hist-empty{text-align:center;color:#8b7fa3;padding:60px 20px;font-size:15px;line-height:1.7}
 
-  /* Player */
   #player{position:fixed;inset:0;background:#000;display:none;flex-direction:column;z-index:999}
   #playerWrap{flex:1;background:#000;position:relative}
   #video{width:100%;height:100%;background:#000;outline:none;object-fit:contain}
@@ -67,7 +65,6 @@
   .pTitle{color:#fff;font-size:14px;font-weight:600;background:rgba(0,0,0,.65);padding:8px 14px;border-radius:10px;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
   #status{position:absolute;top:70px;left:14px;background:rgba(0,0,0,.85);padding:10px 14px;border-radius:8px;font-size:13px;display:none;max-width:85%;z-index:20}
 
-  /* 🔧 Fullscreen แนวนอน */
   body.is-fullscreen #videoWrap{position:fixed;inset:0;z-index:9999}
   body.is-fullscreen #video{width:100vw;height:100vh;object-fit:contain;max-width:100vw;max-height:100vh}
   body.is-fullscreen #floatingBar, body.is-fullscreen #status { display:none !important; }
@@ -108,7 +105,6 @@
   </div>
 </div>
 
-<!-- History Modal -->
 <div id="historyModal">
   <div class="hist-head">
     <h2>📜 ประวัติการดู</h2>
@@ -224,7 +220,6 @@ async function autoFullscreen(){
     const el = document.documentElement;
     if(el.requestFullscreen){ await el.requestFullscreen({ navigationUI: 'hide' }).catch(()=>{}); }
     if(!document.fullscreenElement && video.webkitEnterFullscreen){ video.webkitEnterFullscreen(); }
-    // 🔧 แนวนอน
     if(screen.orientation && screen.orientation.lock){
       screen.orientation.lock('landscape').catch(()=>{});
     }
@@ -233,7 +228,9 @@ async function autoFullscreen(){
 }
 function exitFullscreen(){
   if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
-  if(screen.orientation && screen.orientation.unlock) screen.orientation.unlock();
+  if(screen.orientation && screen.orientation.unlock) {
+    try { screen.orientation.unlock(); } catch(_) {}
+  }
   document.body.classList.remove('is-fullscreen');
 }
 
@@ -294,14 +291,21 @@ document.querySelectorAll('.cat-tab').forEach(btn => {
   };
 });
 
+// 🔧 goHome — Force exit fullscreen + orientation unlock
 function goHome() {
   try { video.pause(); } catch(_) {}
   updateHistoryTime();
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(()=>{});
+  }
+  if (screen.orientation && screen.orientation.unlock) {
+    try { screen.orientation.unlock(); } catch(_) {}
+  }
+  document.body.classList.remove('is-fullscreen');
   player.style.display='none';
   if(hls){ hls.destroy(); hls=null; }
   video.removeAttribute('src');
   closeHistory();
-  exitFullscreen();
   setTimeout(()=>{
     window.scrollTo({top:0, behavior:'instant'});
     const firstCard = lastFocusedCard || grid.querySelector('.card');
@@ -342,6 +346,7 @@ async function playMeta(slug, url, name, poster, resumeSec){
     showStatus('กำลังเล่น...');
     const proxied = '/proxy?url=' + encodeURIComponent(streamRes.url) + '&ref=' + encodeURIComponent(streamRes.referer || '');
     recordHistory(slug, currentName, currentPoster, url, 0);
+    video.dataset.resumeApplied = '';
 
     const onReady = async () => {
       if (resumeSec && resumeSec > 3 && !video.dataset.resumeApplied){
@@ -369,12 +374,19 @@ async function playMeta(slug, url, name, poster, resumeSec){
 
 btnHomePlay.onclick = ()=> goHome();
 
-// ---------------- TV Remote ----------------
+// 🔧 TV Remote — Back ตอน fullscreen → exit + goHome
 document.addEventListener('keydown', (e)=>{
   if(e.key==='Home' || e.keyCode===3){ e.preventDefault(); goHome(); return; }
   if(e.key==='Escape' || e.key==='GoBack' || e.key==='Backspace' || e.keyCode===4){
     if(historyModal.style.display==='flex'){ e.preventDefault(); closeHistory(); return; }
-    if(document.fullscreenElement){ e.preventDefault(); exitFullscreen(); return; }
+    // 🔧 ตอน fullscreen → exit fullscreen + goHome (รอ 100ms)
+    if(document.fullscreenElement){
+      e.preventDefault();
+      exitFullscreen();
+      setTimeout(()=> goHome(), 100);
+      return;
+    }
+    // 🔧 ตอน player (ไม่ fullscreen) → goHome
     if(player.style.display==='flex'){ e.preventDefault(); goHome(); return; }
   }
   if(e.key==='MediaPlayPause'){ e.preventDefault(); if(video.paused) video.play(); else video.pause(); return; }
