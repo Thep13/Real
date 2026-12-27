@@ -179,7 +179,6 @@ function doSearch() {
     });
 }
 
-// 🔧 playMeta: ใช้ iframe + proxy-player ก่อน ถ้าไม่ได้ค่อย fallback HLS
 async function playMeta(slug, url, name){
   pTitle.textContent = name || slug;
   player.style.display = 'flex';
@@ -187,12 +186,7 @@ async function playMeta(slug, url, name){
   video.style.display = 'none';
   showStatus('กำลังโหลด...');
   try {
-    const res = await fetch('/api/meta/' + encodeURIComponent(slug) + '?url=' + encodeURIComponent(url)).then(r => r.json());
-    if (res.error) { showStatus('Meta error: ' + res.error); return; }
-    if (!res.iframeSrc) { showStatus('ไม่พบ iframe'); return; }
-
     // ลอง /api/stream ดึง m3u8 ก่อน
-    showStatus('กำลังดึง stream...');
     const streamRes = await fetch('/api/stream/' + encodeURIComponent(slug) + '?url=' + encodeURIComponent(url)).then(r => r.json());
     if (streamRes && streamRes.url) {
       showStatus('กำลังเล่น (HLS)...');
@@ -211,13 +205,18 @@ async function playMeta(slug, url, name){
       return;
     }
 
-    // fallback: ใช้ iframe ผ่าน proxy-player
+    // fallback: iframe ผ่าน proxy-player
     showStatus('กำลังเล่น (iframe)...');
-    playerFrame.style.display = 'block';
-    video.style.display = 'none';
-    playerFrame.src = '/proxy-player?url=' + encodeURIComponent(res.iframeSrc) + '&ref=' + encodeURIComponent(res.referer || url);
-    pTitle.textContent = res.name || name;
-    setTimeout(()=>{ if(statusBox.style.display !== 'none') showStatus(''); }, 3000);
+    const metaRes = await fetch('/api/meta/' + encodeURIComponent(slug) + '?url=' + encodeURIComponent(url)).then(r => r.json());
+    if (metaRes && metaRes.iframeSrc) {
+      playerFrame.style.display = 'block';
+      video.style.display = 'none';
+      playerFrame.src = '/proxy-player?url=' + encodeURIComponent(metaRes.iframeSrc) + '&ref=' + encodeURIComponent(metaRes.referer || url);
+      pTitle.textContent = metaRes.name || name;
+      setTimeout(()=>{ if(statusBox.style.display !== 'none') showStatus(''); }, 3000);
+    } else {
+      showStatus('ไม่พบ stream / iframe');
+    }
   } catch(e) {
     showStatus('Error: ' + e.message);
   }
